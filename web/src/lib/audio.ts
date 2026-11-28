@@ -186,6 +186,11 @@ class NativeAudio extends EventTarget {
         this.dispatchEvent(new Event("timeupdate"));
         this.dispatchEvent(new Event("progress"));
         break;
+      case "pause":
+        // Native-initiated pause (another app took the audio session).
+        this._paused = true;
+        this.dispatchEvent(new Event("pause"));
+        break;
       case "playing":
         this._paused = false;
         this.readyState = 4;

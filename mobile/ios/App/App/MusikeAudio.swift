@@ -25,6 +25,9 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
     /// The system's own media volume: the hardware buttons and the app's slider are one and the same control.
     private let volumeView = MPVolumeView(frame: CGRect(x: -4000, y: -100, width: 10, height: 10))
     private var volumeObservation: NSKeyValueObservation?
+    private var interruptionObserver: NSObjectProtocol?
+    /// Whether the interruption caught us mid-song — only then do we resume when the audio returns.
+    private var interruptedWhilePlaying = false
 
     func attach(_ webView: WKWebView?) {
         self.webView = webView
@@ -34,6 +37,37 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
             self?.emitVolume()
         }
         emitVolume()
+        // TikTok, Snapchat's camera and phone calls all steal the audio session; iOS pauses the
+        // player and tells us. Remember we were playing so the music comes back when the audio does.
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            self?.handleInterruption(note)
+        }
+    }
+
+    private func handleInterruption(_ note: Notification) {
+        guard let info = note.userInfo,
+              let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            interruptedWhilePlaying = (player?.rate ?? 0) > 0
+            if interruptedWhilePlaying {
+                player?.pause()
+                emit("pause")
+            }
+        case .ended:
+            // The other app handed the audio back (TikTok on close, Snapchat eventually). If the
+            // interruption caught us playing, pick up exactly where we were — like Apple Music.
+            if interruptedWhilePlaying {
+                interruptedWhilePlaying = false
+                player?.play()
+                emit("playing")
+            }
+        @unknown default:
+            break
+        }
     }
 
     /// Hardware buttons, Control Center and the app slider all land here, so the web is told on every change.
