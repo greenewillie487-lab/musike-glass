@@ -25,19 +25,20 @@ import type { AlbumCard, Track } from "../lib/types";
 import { usePlayer } from "../player/player";
 import { parseList } from "./BatchSearch";
 
-const RECENT_KEY = "musike:recent-searches";
+const PLAYS_KEY = "musike:search-plays:v1";
 
-function readRecent(): string[] {
+/** Songs actually tapped to play from search results — shown as a cover grid, not query text. */
+function readPlays(): Track[] {
   try {
-    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
+    return JSON.parse(localStorage.getItem(PLAYS_KEY) ?? "[]") as Track[];
   } catch {
     return [];
   }
 }
 
-function saveRecent(list: string[]) {
+function savePlays(list: Track[]) {
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    localStorage.setItem(PLAYS_KEY, JSON.stringify(list));
   } catch {
     /* private mode */
   }
@@ -72,13 +73,20 @@ export default function Search() {
   const [state, setState] = useState<"idle" | "loading" | "ok" | "error">("idle");
   const [error, setError] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [recent, setRecent] = useState(readRecent);
+  const [plays, setPlays] = useState(readPlays);
   const [linkTrack, setLinkTrack] = useState<Track | "loading" | "error" | null>(null);
   const [retry, setRetry] = useState(0);
   const [genresOpen, setGenresOpenState] = useState(() => genresOpenMemo);
   const input = useRef<HTMLInputElement>(null);
   const isMd = useMediaQuery(MD);
   const playTrack = usePlayer((s) => s.playTrack);
+  const startRadio = usePlayer((s) => s.startRadio);
+
+  const recordPlay = (track: Track) => {
+    const list = [track, ...readPlays().filter((p) => p.id !== track.id)].slice(0, 12);
+    savePlays(list);
+    setPlays(list);
+  };
 
   const linkId = videoIdFromUrl(text);
   // "a, b, c" probably means three songs; offer to search each one (titles can have commas, so only offer).
@@ -123,9 +131,6 @@ export default function Search() {
     found
       .then(() => {
         setState("ok");
-        const next = [q, ...readRecent().filter((r) => r.toLowerCase() !== q.toLowerCase())].slice(0, 8);
-        saveRecent(next);
-        setRecent(next);
       })
       .catch((e: Error) => {
         if (e.name === "AbortError") return;
@@ -175,21 +180,6 @@ export default function Search() {
   useEffect(() => {
     if (isMd && !q) input.current?.focus();
   }, []);
-
-  const tab = (k: Kind, label: string) => (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={kind === k}
-      onClick={() => setQuery(text || q, k)}
-      className={cn(
-        "h-9 rounded-full px-4 text-sm font-medium transition-colors duration-200",
-        kind === k ? "bg-fg text-bg" : "bg-surface-3 text-fg-2 hover:text-fg",
-      )}
-    >
-      {label}
-    </button>
-  );
 
   return (
     <div className="pb-8">
@@ -275,11 +265,6 @@ export default function Search() {
 
         {!linkId && (
           <div className="flex flex-wrap items-center gap-2">
-            <div role="tablist" aria-label={t.search.resultType} className="flex gap-2">
-              {tab("song", t.search.songs)}
-              {tab("video", t.search.videos)}
-              {tab("album", t.search.albums)}
-            </div>
             <span className="flex-1" />
             <div className="flex items-center gap-1">
               <button
@@ -370,37 +355,40 @@ export default function Search() {
           />
         )}
 
-        {!linkId && state === "ok" && results && results.length > 0 && <TrackList tracks={results} showAlbum={kind === "song"} cueAround />}
+        {!linkId && state === "ok" && results && results.length > 0 && (
+          <TrackList tracks={results} showAlbum={kind === "song"} cueAround onPlayed={recordPlay} />
+        )}
 
         {!linkId && state === "idle" && (
           <div className="px-2 md:px-3">
-            {recent.length > 0 ? (
+            {plays.length > 0 ? (
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-semibold tracking-tight">{t.search.recent}</h2>
                   <button
                     type="button"
                     onClick={() => {
-                      saveRecent([]);
-                      setRecent([]);
+                      savePlays([]);
+                      setPlays([]);
                     }}
                     className="text-sm font-medium text-fg-2 hover:text-fg"
                   >
                     {t.search.clearRecent}
                   </button>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {recent.map((r) => (
+                <div className="grid grid-cols-3 gap-3 md:grid-cols-4 lg:grid-cols-6">
+                  {plays.map((track) => (
                     <button
-                      key={r}
+                      key={track.id}
                       type="button"
-                      onClick={() => {
-                        setText(r);
-                        setQuery(r);
-                      }}
-                      className="h-10 rounded-full bg-surface-2 px-4 text-sm ring-1 ring-line transition-colors hover:bg-surface-3"
+                      onClick={() => startRadio(track)}
+                      className="group text-left"
+                      aria-label={track.title}
                     >
-                      {r}
+                      <span className="relative block overflow-hidden rounded-[14px]">
+                        <Artwork src={track.art} fallback={track.thumb} className="aspect-square w-full" />
+                      </span>
+                      <span className="mt-1.5 block truncate text-xs font-medium">{track.title}</span>
                     </button>
                   ))}
                 </div>

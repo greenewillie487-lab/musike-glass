@@ -140,9 +140,11 @@ interface ListProps {
   artistStyle?: boolean;
   /** Search-result mode: a tapped song plays and the queue fills with music cued around it (Apple's Autoplay), not the results list. */
   cueAround?: boolean;
+  /** Notified with the tapped track on every row play (Search records its played-results covers). */
+  onPlayed?: (track: Track) => void;
 }
 
-export function TrackList({ tracks, context, playlistId, showAlbum: albumWanted = true, header = true, artistStyle = false, cueAround = false }: ListProps) {
+export function TrackList({ tracks, context, playlistId, showAlbum: albumWanted = true, header = true, artistStyle = false, cueAround = false, onPlayed }: ListProps) {
   const playList = usePlayer((s) => s.playList);
   const startRadio = usePlayer((s) => s.startRadio);
   const t = useT();
@@ -178,7 +180,11 @@ export function TrackList({ tracks, context, playlistId, showAlbum: albumWanted 
             playlistId={playlistId}
             showAlbum={showAlbum}
             artistStyle={artistStyle}
-            onPlay={() => (cueAround ? startRadio(t) : playList(context ?? tracks, i))}
+            onPlay={() => {
+              if (cueAround) startRadio(t);
+              else playList(context ?? tracks, i);
+              onPlayed?.(t);
+            }}
           />
         ))}
       </ul>

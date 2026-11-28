@@ -146,7 +146,7 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
     /// state. Apple does not rescale tab glyphs/labels as the bar collapses.
     private static let tabSymbolConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)
     private static let tabLabelFont = UIFont.systemFont(ofSize: 10, weight: .medium)
-    private let compactTitleLabel = UILabel()
+    private let compactTitleIcon = UIImageView()
     private let compactTitleBackground = UIView()
     private var compactTitleTopConstraint: NSLayoutConstraint?
     /// Single source of truth for native title/chrome state. Derived from the
@@ -277,20 +277,22 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
         chromeContainer.addSubview(tabBar)
         chromeContainer.addSubview(miniGlass)
 
-        compactTitleLabel.text = "Home"
-        compactTitleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
-        compactTitleLabel.textColor = .label
-        compactTitleLabel.alpha = 0
+        // The scrolled compact title is the Zidon mark itself: the dancer, no bar, no background highlight.
+        if let resourceURL = Bundle.main.resourceURL {
+            compactTitleIcon.image = UIImage(contentsOfFile: resourceURL.appendingPathComponent("public/logo.png").path)
+        }
+        compactTitleIcon.contentMode = .scaleAspectFit
+        compactTitleIcon.alpha = 0
         compactTitleBackground.alpha = 0
-        compactTitleBackground.backgroundColor = .systemBackground
+        compactTitleBackground.backgroundColor = nil
         compactTitleBackground.isUserInteractionEnabled = false
         compactTitleBackground.translatesAutoresizingMaskIntoConstraints = false
-        compactTitleLabel.isUserInteractionEnabled = false
-        compactTitleLabel.accessibilityIdentifier = "native-compact-home-title"
-        compactTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        // Below the glass chrome container.
-        view.insertSubview(compactTitleLabel, belowSubview: chromeContainer)
-        view.insertSubview(compactTitleBackground, belowSubview: compactTitleLabel)
+        compactTitleIcon.isUserInteractionEnabled = false
+        compactTitleIcon.accessibilityIdentifier = "native-compact-home-title"
+        compactTitleIcon.translatesAutoresizingMaskIntoConstraints = false
+
+        view.insertSubview(compactTitleIcon, belowSubview: chromeContainer)
+        view.insertSubview(compactTitleBackground, belowSubview: compactTitleIcon)
         NSLayoutConstraint.activate([
             compactTitleBackground.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             compactTitleBackground.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -304,7 +306,7 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
         // far above the home indicator.
         let bottom = tabBar.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10)
         let tabHeight = tabBar.heightAnchor.constraint(equalToConstant: 64)
-        let compactTop = compactTitleLabel.topAnchor.constraint(equalTo: guide.topAnchor, constant: 0)
+        let compactTop = compactTitleIcon.topAnchor.constraint(equalTo: guide.topAnchor, constant: 0)
         compactTitleTopConstraint = compactTop
         tabBarBottomConstraint = bottom
         NSLayoutConstraint.activate([
@@ -319,7 +321,9 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
             miniGlass.heightAnchor.constraint(equalToConstant: 56),
 
             compactTop,
-            compactTitleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20)
+            compactTitleIcon.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            compactTitleIcon.widthAnchor.constraint(equalToConstant: 28),
+            compactTitleIcon.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 
@@ -770,7 +774,7 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
     /// The one scroll master: a pure, continuous mapping from contentOffset to
     /// every title/bar value. No accumulation, no thresholds, no boolean cliff
     /// and no animation that could fight successive KVO callbacks.
-    /// SOLE writer of compactTitleLabel/compactTitleBackground alpha. progress
+    /// SOLE writer of compactTitleIcon/compactTitleBackground alpha. progress
     /// is clamped to 0 at scroll-top, so progress == 0 always means alpha == 0
     /// (no faint "Home" behind the status bar).
 
@@ -784,7 +788,7 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
         // progress == 0 => 0; hidden routes/overlays are also 0.
         let titleAlpha = showsTitle ? progress : 0
         compactTitleTopConstraint?.constant = 8 * titleAlpha
-        compactTitleLabel.alpha = titleAlpha
+        compactTitleIcon.alpha = titleAlpha
         compactTitleBackground.alpha = titleAlpha
         // Apple minimizes the whole bar/accessory as ONE unit. Translate and
         // fade the stored chrome container together; the tab bar, active pill,
