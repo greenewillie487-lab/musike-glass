@@ -274,6 +274,19 @@ function useLandscape() {
   return landscape;
 }
 
+/** Apple-immersive lyrics: the player chrome fades after a few idle seconds and returns on any touch. */
+function useIdleControls(active: boolean, delay = 3500) {
+  const [visible, setVisible] = useState(true);
+  const [pokeAt, setPokeAt] = useState(0);
+  useEffect(() => {
+    if (!active) return setVisible(true);
+    setVisible(true);
+    const timer = setTimeout(() => setVisible(false), delay);
+    return () => clearTimeout(timer);
+  }, [active, pokeAt, delay]);
+  return { visible, poke: () => setPokeAt(Date.now()) };
+}
+
 /** Full-screen Now Playing for phones. Drag down (or Back) to close. */
 export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const track = usePlayer(selectCurrent);
@@ -284,6 +297,14 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
   const lang = useI18n((s) => s.lang);
   const landscape = useLandscape();
   const heading = (view === "lyrics" ? t.lyrics.title : t.nowPlaying.title).toLocaleUpperCase(lang);
+  // In the lyrics view the chrome (top bar, track header, controls) hides while idle and returns on touch.
+  const idle = useIdleControls(open && view === "lyrics");
+  const chrome = (classes: string, hideHits = true) =>
+    cn(
+      classes,
+      "transition-opacity duration-500",
+      view === "lyrics" && !idle.visible && cn("opacity-0", hideHits && "pointer-events-none"),
+    );
   const toggleQueue = () => setView(view === "queue" ? "player" : "queue");
 
   return createPortal(
@@ -317,8 +338,8 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
           <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-transparent via-bg/70 to-bg" />
           </>}
 
-          <div className="overlay-top relative flex min-h-0 flex-1 flex-col px-4 landscape:px-6">
-            <div className="flex h-12 shrink-0 touch-none items-center justify-between landscape:h-10" onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("button")) drag.start(e); }}>
+          <div className="overlay-top relative flex min-h-0 flex-1 flex-col px-4 landscape:px-6" onPointerDown={idle.poke}>
+            <div className={chrome("flex h-12 shrink-0 touch-none items-center justify-between landscape:h-10", false)} onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("button")) drag.start(e); }}>
               <IconButton label={t.common.close} size="sm" onClick={onClose} className={cn(glassCircle, "-ml-1 text-fg")}>
                 <CaretDownIcon size={22} />
               </IconButton>
@@ -339,14 +360,14 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
 
             {view === "lyrics" ? (
               <div className="lyrics-sheet-content">
-                <div className="flex shrink-0 items-center gap-3 pb-3 pt-1">
+                <div className={chrome("flex shrink-0 items-center gap-3 pb-3 pt-1")}>
                   <button type="button" aria-label={t.nowPlaying.backToPlayer} onClick={() => setView("player")} className="shrink-0 rounded-lg">
                     <Artwork src={track.thumb} className="size-12 rounded-lg shadow-lg" />
                   </button>
                   <div className="min-w-0 flex-1"><TrackHeading track={track} /></div>
                 </div>
                 <Lyrics key={track.id} track={track} />
-                <div className="lyrics-sheet-controls">
+                <div className={chrome("lyrics-sheet-controls")}>
                   <Scrubber touch />
                   <Transport big discClassName="lyrics-play-disc" />
                   <div className="flex justify-center pt-2">

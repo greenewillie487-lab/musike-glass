@@ -8,7 +8,7 @@ import { Section } from "../components/Page";
 import { useRemote } from "../hooks/useRemote";
 import { useI18n, useT } from "../i18n";
 import { api } from "../lib/api";
-import { loadCharts, chartTrack, type Charts } from "../lib/charts";
+import { useCharts, playChartSong, chartTrack, type ChartItem } from "../lib/charts";
 import { paths } from "../lib/routes";
 import type { Genre, GenrePage, Track } from "../lib/types";
 import { usePlayer } from "../player/player";
@@ -90,7 +90,14 @@ export default function New() {
   const navigate = useNavigate();
   const playList = usePlayer((s) => s.playList);
   const genres = useRemote<Genre[]>(`new-genres:${lang}`, () => api.genres());
-  const charts = useRemote<Charts | null>("home-charts", () => loadCharts());
+  const charts = useCharts();
+  const searchFor = (item: ChartItem, type?: string) =>
+    `${paths.search}?q=${encodeURIComponent(`${item.name} ${item.artistName}`.trim())}${type ? `&type=${type}` : ""}`;
+  const playChart = (item: ChartItem) => {
+    void playChartSong(item).then((played) => {
+      if (!played) navigate(searchFor(item));
+    });
+  };
 
   // A partial or failed library response must never crash the page.
   const favorites = lib.favorites ?? [];
@@ -171,23 +178,18 @@ export default function New() {
         </div>
       ) : (
         <main className="new-feed">
-          {hero && <NewFeatureCard feature={{ ...hero, hero: true }} />}
-
-          {charts.status === "ok" && charts.data?.topAlbums.length ? (
-            <Section title={t.home.topAlbums}>
+          {/* What dropped this month, newest first, straight off the live charts. */}
+          {charts.status === "ok" && charts.data?.freshSongs.length ? (
+            <Section title={t.home.newMusic}>
               <div className="no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-4 overflow-x-auto px-4 pb-1 md:scroll-px-6 md:px-6">
-                {charts.data.topAlbums.slice(0, 16).map((item, i) => (
-                  <RecentCard
-                    key={`alb-${item.name}-${i}`}
-                    track={chartTrack(item, i)}
-                    onPlay={() =>
-                      navigate(`${paths.search}?q=${encodeURIComponent(`${item.name} ${item.artistName}`.trim())}&type=albums`)
-                    }
-                  />
+                {charts.data.freshSongs.slice(0, 20).map((item, i) => (
+                  <RecentCard key={`fresh-${item.name}-${i}`} track={chartTrack(item, i)} onPlay={() => playChart(item)} />
                 ))}
               </div>
             </Section>
           ) : null}
+
+          {hero && <NewFeatureCard feature={{ ...hero, hero: true }} />}
 
           {rest.length > 0 && (
             <Section title={t.home.featured}>
@@ -198,6 +200,20 @@ export default function New() {
               </div>
             </Section>
           )}
+
+          {charts.status === "ok" && charts.data?.freshAlbums.length ? (
+            <Section title={t.home.newAlbums}>
+              <div className="no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-4 overflow-x-auto px-4 pb-1 md:scroll-px-6 md:px-6">
+                {charts.data.freshAlbums.slice(0, 20).map((item, i) => (
+                  <RecentCard
+                    key={`fresh-alb-${item.name}-${i}`}
+                    track={chartTrack(item, i)}
+                    onPlay={() => navigate(searchFor(item, "albums"))}
+                  />
+                ))}
+              </div>
+            </Section>
+          ) : null}
 
           {genres.status === "ok" && genres.data.length > 0 && (
             <Section title={t.search.genres}>

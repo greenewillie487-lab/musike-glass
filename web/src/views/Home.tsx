@@ -14,7 +14,7 @@ import { TrackList, TrackListSkeleton } from "../components/TrackList";
 import { useRemote } from "../hooks/useRemote";
 import { useI18n, useT } from "../i18n";
 import { api } from "../lib/api";
-import { loadCharts, playChartSong, chartTrack, type ChartItem, type Charts } from "../lib/charts";
+import { useCharts, playChartSong, chartTrack, type ChartItem } from "../lib/charts";
 import { paths } from "../lib/routes";
 import type { Genre, GenrePage, Playlist, Track } from "../lib/types";
 import { usePlayer } from "../player/player";
@@ -253,7 +253,7 @@ export default function Home() {
   const show = useAppearance();
   const lang = useI18n((s) => s.lang);
   const genres = useRemote<Genre[]>(`home-genres:${lang}`, () => api.genres());
-  const charts = useRemote<Charts | null>("home-charts", () => loadCharts());
+  const charts = useCharts();
   const navigate = useNavigate();
 
   const playChart = (item: ChartItem) => {

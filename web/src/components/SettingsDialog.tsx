@@ -1,6 +1,7 @@
 import {
   ArrowsClockwiseIcon,
   CheckCircleIcon,
+  CircleHalfIcon,
   DownloadSimpleIcon,
   MoonIcon,
   SunIcon,
@@ -77,7 +78,7 @@ function Dependency({ name, role, path, fix }: { name: string; role: string; pat
 export function SettingsDialog() {
   const open = useUi((s) => s.settingsOpen);
   const setOpen = useUi((s) => s.setSettingsOpen);
-  const theme = useUi((s) => s.theme);
+  const themeMode = useUi((s) => s.themeMode);
   const setTheme = useUi((s) => s.setTheme);
   const { info, status, load, update } = useSystem();
   const [channel, setChannel] = useState<Channel>("stable");
@@ -130,9 +131,10 @@ export function SettingsDialog() {
           <h3 className="text-xs font-medium text-fg-3">{t.settings.appearance}</h3>
           <Segmented
             label={t.settings.theme}
-            value={theme}
+            value={themeMode}
             onChange={setTheme}
             options={[
+              ["system", <><CircleHalfIcon size={15} /> {t.settings.system}</>],
               ["dark", <><MoonIcon size={15} /> {t.settings.dark}</>],
               ["light", <><SunIcon size={15} /> {t.settings.light}</>],
             ]}

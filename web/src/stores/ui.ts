@@ -23,10 +23,13 @@ export interface TrackMenuState {
 }
 
 type Theme = "dark" | "light";
+/** What the user picked. "system" follows the device's appearance and is the default. */
+export type ThemeMode = "system" | Theme;
 export type PanelTab = "playing" | "queue" | "lyrics";
 
 interface UiState {
   theme: Theme;
+  themeMode: ThemeMode;
   panelOpen: boolean;
   drawerOpen: boolean;
   panelTab: PanelTab;
@@ -38,7 +41,7 @@ interface UiState {
   settingsOpen: boolean;
   /** Cinema view: the video maximized over everything. */
   theater: boolean;
-  setTheme: (t: Theme) => void;
+  setTheme: (t: ThemeMode) => void;
   toggleTheme: () => void;
   openPanel: (tab: PanelTab) => void;
   togglePanel: (tab: PanelTab) => void;
@@ -55,7 +58,36 @@ interface UiState {
   setTheater: (open: boolean) => void;
 }
 
-const readTheme = (): Theme => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
+const THEME_KEY = "musike:theme";
+
+function readThemeMode(): ThemeMode {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    return stored === "dark" || stored === "light" ? stored : "system";
+  } catch {
+    return "system";
+  }
+}
+
+const prefersDark = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
+
+/** The one writer of the resolved theme: the page attribute, the browser bar colour and the store. */
+function applyTheme(theme: Theme) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0B0C0F" : "#E9EBEF");
+  desktop?.setTheme(theme);
+  useUi.setState({ theme });
+}
+
+/** The device switched between light and dark; only a "system" theme follows it. */
+function followDevice(dark: boolean) {
+  const { themeMode, theme } = useUi.getState();
+  const next: Theme = dark ? "dark" : "light";
+  if (themeMode !== "system" || theme === next) return;
+  applyTheme(next);
+}
+
+const initialThemeMode = readThemeMode();
 const readPanel = (): boolean => {
   try {
     return localStorage.getItem("musike:panel") !== "closed";
@@ -67,7 +99,8 @@ const readPanel = (): boolean => {
 let toastSeq = 0;
 
 export const useUi = create<UiState>((set, get) => ({
-  theme: readTheme(),
+  theme: initialThemeMode === "system" ? (prefersDark() ? "dark" : "light") : initialThemeMode,
+  themeMode: initialThemeMode,
   panelOpen: readPanel(),
   drawerOpen: false,
   panelTab: "playing",
@@ -78,16 +111,14 @@ export const useUi = create<UiState>((set, get) => ({
   settingsOpen: false,
   theater: false,
 
-  setTheme: (theme) => {
-    document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0B0C0F" : "#E9EBEF");
-    desktop?.setTheme(theme);
+  setTheme: (themeMode) => {
     try {
-      localStorage.setItem("musike:theme", theme);
+      localStorage.setItem(THEME_KEY, themeMode);
     } catch {
       /* private mode */
     }
-    set({ theme });
+    applyTheme(themeMode === "system" ? (prefersDark() ? "dark" : "light") : themeMode);
+    set({ themeMode });
   },
   toggleTheme: () => get().setTheme(get().theme === "dark" ? "light" : "dark"),
 
@@ -137,3 +168,10 @@ export const useUi = create<UiState>((set, get) => ({
 
 export const toast = (message: string, tone?: Toast["tone"], action?: ToastAction) =>
   useUi.getState().toast(message, tone, action);
+
+// While the theme is "system", keep following the device: the web reports the change itself, and the
+// native shell forwards the iPhone's appearance through the same callback.
+const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+scheme.addEventListener("change", (e) => followDevice(e.matches));
+(globalThis as { __musikeAppearanceChange?: (dark: boolean) => void }).__musikeAppearanceChange = (dark) =>
+  followDevice(dark);

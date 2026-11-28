@@ -2,7 +2,7 @@ import { getLang, getT, isLang, useI18n } from "../i18n";
 import { usePlayer } from "../player/player";
 import { cleanAppearance, currentAppearance, useAppearance, type Appearance } from "../stores/appearance";
 import { useLibrary } from "../stores/library";
-import { useUi } from "../stores/ui";
+import { useUi, type ThemeMode } from "../stores/ui";
 import { api, saveFile, type ImportResult } from "./api";
 import type { Library } from "./types";
 
@@ -17,7 +17,7 @@ export interface Backup {
   app: string;
   library: Library;
   settings?: {
-    theme?: "dark" | "light";
+    theme?: ThemeMode;
     lang?: string;
     appearance?: Partial<Appearance>;
     preferVideo?: boolean;
@@ -37,7 +37,7 @@ export async function createBackup(): Promise<Backup> {
     app: `Zidon ${__APP_VERSION__}`,
     library: { favorites: library.favorites, playlists: library.playlists, history: library.history },
     settings: {
-      theme: useUi.getState().theme,
+      theme: useUi.getState().themeMode,
       lang: getLang(),
       appearance: currentAppearance(),
       preferVideo: p.preferVideo,
@@ -85,7 +85,7 @@ export async function restoreBackup(backup: Backup, mode: "merge" | "replace", a
   const s = backup.settings;
   if (applySettings && s) {
     const player = usePlayer.getState();
-    if (s.theme === "dark" || s.theme === "light") useUi.getState().setTheme(s.theme);
+    if (s.theme === "dark" || s.theme === "light" || s.theme === "system") useUi.getState().setTheme(s.theme);
     if (isLang(s.lang)) useI18n.getState().setLang(s.lang);
     if (s.appearance && typeof s.appearance === "object") useAppearance.getState().set(cleanAppearance(s.appearance));
     if (typeof s.autoRadio === "boolean") player.setAutoRadio(s.autoRadio);
