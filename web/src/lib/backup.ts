@@ -68,6 +68,10 @@ export async function readBackup(file: File): Promise<Backup> {
   if (typeof data.version !== "number" || data.version > 1) {
     throw new Error(getT().backup.newer);
   }
+  const { favorites, history, playlists } = data.library;
+  if (!Array.isArray(favorites) || !Array.isArray(history) || !Array.isArray(playlists) ||
+      playlists.some(p => !p || typeof p.name !== "string" || !Array.isArray(p.tracks)) ||
+      !Number.isFinite(Date.parse(data.exportedAt ?? ""))) throw new Error(getT().backup.notBackup);
   return data as Backup;
 }
 

@@ -270,7 +270,9 @@ export function parseShelves(json:string):Shelves {
     const key=section.id?.startsWith("track-list -")?"Tracks":section.header?.item?.titleLink?.title;
     if(!["Tracks","Top Songs","City Charts","Daily Top 100","Top Playlists","Top Albums","Top Videos"].includes(key))continue;
     const tiles:ShelfItem[]=[];
+    if(!Array.isArray(section.items))continue;
     for(const entry of section.items as AppleTile[]){
+      if(!entry)continue;
       const name=entry.title||entry.titleLinks?.[0]?.title;
       const artistName=entry.artistName||entry.subtitleLinks?.[0]?.title||"Apple Music";
       const url=entry.contentDescriptor?.url??"";
