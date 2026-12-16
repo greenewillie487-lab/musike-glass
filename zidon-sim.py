@@ -4,28 +4,34 @@ controller = Path("mobile/ios/App/App/MusikeWebViewController.swift")
 probe = r'''
         #if targetEnvironment(simulator)
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        if CommandLine.arguments.contains("-toneTest") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-                let url = docs.appendingPathComponent("tone.wav").absoluteString
-                self?.webView?.evaluateJavaScript("""
-                (() => {
-                    const a=window.__musikeAudioEl;
-                    window.zTest={events:[],positions:[]};
-                    const t=window.zTest;
-                    for(const name of ['playing','loadedmetadata','error','seeked','pause'])
-                      a.addEventListener(name,()=>t.events.push(name));
-                    a.addEventListener('timeupdate',()=>t.positions.push(a.currentTime));
-                    a.src='\(url)'; a.play();
-                    setTimeout(()=>{a.currentTime=10},3500);
-                    setTimeout(()=>{a.pause();t.stop=a.currentTime},7000);
-                    setTimeout(()=>{t.paused=a.paused;t.after=a.currentTime;a.play()},9000);
-                })()
-                """)
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 19) { [weak self] in
-            self?.webView?.evaluateJavaScript("""
+        let toneTest = CommandLine.arguments.contains("-toneTest")
+        let started = Date()
+        func measureZidon() {
+            let url = docs.appendingPathComponent("tone.wav").absoluteString
+            self.webView?.evaluateJavaScript("""
             (() => {
+              if (\(toneTest) && !window.zTest && window.__musikeAudioEl && document.querySelector("main")) {
+                const a=window.__musikeAudioEl;
+                const t=window.zTest={events:[],positions:[],phase:"starting",start:Date.now()};
+                try {
+                  for(const name of ["playing","loadedmetadata","error","seeked","pause","waiting"])
+                    a.addEventListener(name,()=>t.events.push(name));
+                  a.addEventListener("timeupdate",()=>{
+                    const pos=a.currentTime;
+                    t.positions.push(pos);
+                    if(t.phase==="starting" && pos>=1 && pos<5){
+                      t.phase="seeking"; a.currentTime=10;
+                    }else if(t.phase==="seeking" && pos>=10 && pos<15){
+                      t.phase="pausing"; a.pause();
+                      setTimeout(()=>{t.stop=a.currentTime},400);
+                      setTimeout(()=>{t.paused=a.paused;t.after=a.currentTime;t.phase="resuming";a.play()},2000);
+                    }else if(t.phase==="resuming" && pos>t.after+1){
+                      t.phase="complete";a.pause();
+                    }
+                  });
+                  a.src="\(url)"; a.play();
+                } catch(e) { t.failure=String(e);t.phase="exception" }
+              }
               const m=document.querySelector('main'), r=m?.getBoundingClientRect();
               return JSON.stringify({route:location.pathname,width:innerWidth,height:innerHeight,
                 main:r?.width,left:r?.left,right:r?.right,overflow:m?.scrollWidth-m?.clientWidth,
@@ -34,9 +40,16 @@ probe = r'''
             })()
             """) { result, error in
                 let report = result as? String ?? "{}"
+                let elapsed = Date().timeIntervalSince(started)
+                if toneTest && elapsed < 55 && !report.contains("\"phase\":\"complete\"") && !report.contains("\"phase\":\"exception\"") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { measureZidon() }
+                    return
+                }
+                if let error { try? error.localizedDescription.write(to: docs.appendingPathComponent("probe-error.txt"), atomically: true, encoding: .utf8) }
                 try? report.write(to: docs.appendingPathComponent("measurement.json"), atomically: true, encoding: .utf8)
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (toneTest ? 2 : 19)) { measureZidon() }
         #endif
 '''
 if sys.argv[1]=='prepare':
@@ -62,7 +75,7 @@ if sys.argv[1]=='prepare':
     controller.write_text(code.replace(marker,marker+probe))
     sys.exit()
 def sim(*args):
-    return subprocess.check_output(['xcrun','simctl',*args],text=True,timeout=200).strip()
+    return subprocess.check_output(['xcrun','simctl',*args],text=True,timeout=360).strip()
 out=Path('previews')
 out.mkdir(exist_ok=True)
 app=next(Path('.derived-sim/Build/Products/Release-iphonesimulator').glob('*.app'))
@@ -99,7 +112,7 @@ for family in ['iPhone','iPad']:
             report=docs/'measurement.json'
             if report.exists():report.unlink()
             print(name,sim('launch','--terminate-running-process',u,bundle,*args),flush=True)
-            for i in range(32):
+            for i in range(70 if screen=="audio" else 35):
                 time.sleep(1)
                 if report.exists():break
             if screen!='audio':
@@ -110,12 +123,14 @@ for family in ['iPhone','iPad']:
             check(r.get('route')==route and r.get('text',0)>0,name+' rendered')
             check(r.get('main',0)>240 and r['left']>=-1 and r['right']<=r['width']+1 and r['overflow']<=2,name+' bounds')
             if screen=='audio':
+                err=docs/'probe-error.txt'
+                if err.exists():print(err.read_text())
                 trace=docs/'native.log'
                 print(trace.read_text() if trace.exists() else 'No native trace',flush=True)
                 a=r.get('audio',{})
                 p=a.get('positions',[])
                 check('error' not in a.get('events',[]) and any(0<x<5 for x in p) and any(10<=x<15 for x in p),name+' play and seek')
-                check(a.get('paused') and abs(a['after']-a['stop'])<1 and p and p[-1]>a['after']+1,name+' pause and resume')
+                check(a.get('phase')=='complete' and a.get('paused') and abs(a['after']-a['stop'])<1 and p and p[-1]>a['after']+1,name+' pause and resume')
             sim('terminate',u,bundle)
     except Exception as e:
         check(False,family+' '+str(e))
