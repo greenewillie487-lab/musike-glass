@@ -68,13 +68,28 @@ class NativeAudio extends EventTarget {
     return this._src;
   }
 
+  private seekUntil = 0;
+  private fade = 0;
+  prime(url: string) { this.bridge.postMessage({cmd:"prime", url}); }
+  transition(seconds: number) { this.fade = seconds; }
+  private resetItem() {
+    this._position = 0;
+    this._duration = NaN;
+    this._seekTarget = null;
+    this._bufferedEnd = 0;
+    this._ended = false;
+    this.error = null;
+    this.readyState = 0;
+  }
   set src(value: string) {
+    this.resetItem();
     this._src = value;
     this._ended = false;
     this.error = null;
     this.readyState = 0;
     this._bufferedEnd = 0;
-    this.bridge.postMessage({ cmd: "load", url: value });
+    this.bridge.postMessage({ cmd: "load", url: value, fade: this.fade });
+    this.fade = 0;
   }
 
   get currentTime() {
@@ -82,8 +97,10 @@ class NativeAudio extends EventTarget {
   }
 
   set currentTime(value: number) {
+    if (!Number.isFinite(value)) return;
+    value = Math.max(0, value);
     this._position = value;
-    this._seekTarget = value;
+    this._seekTarget = value; this.seekUntil = performance.now() + 2500;
     this.bridge.postMessage({ cmd: "seek", to: value });
   }
 
@@ -131,7 +148,7 @@ class NativeAudio extends EventTarget {
 
   removeAttribute(name: string) {
     if (name !== "src") return;
-    this._src = "";
+    this.resetItem(); this._paused = true; this._src = "";
     this._position = 0;
     this.bridge.postMessage({ cmd: "load", url: "" });
   }
@@ -167,7 +184,7 @@ class NativeAudio extends EventTarget {
         const loaded = data.buffered ?? 0;
         if (loaded > 0) this._bufferedEnd = Math.max(loaded, position);
         // Ignore positions from before a pending seek; otherwise the player snaps back to where it was.
-        if (this._seekTarget !== null && Math.abs(position - this._seekTarget) > 1.5) {
+        if (this._seekTarget !== null && performance.now() < this.seekUntil && Math.abs(position - this._seekTarget) > 1.5) {
           this.dispatchEvent(new Event("progress"));
           break;
         }
@@ -191,12 +208,20 @@ class NativeAudio extends EventTarget {
         this._paused = true;
         this.dispatchEvent(new Event("pause"));
         break;
+      case "sleep":
+        window.dispatchEvent(new Event("zidon-expired"));
+        break;
+      case "waiting":
+        this.dispatchEvent(new Event("waiting"));
+        break;
       case "playing":
+        this._ended = false;
         this._paused = false;
         this.readyState = 4;
         this.dispatchEvent(new Event("playing"));
         break;
       case "ended":
+        if (!this._src || this._ended) break;
         this._ended = true;
         this._paused = true;
         this.dispatchEvent(new Event("ended"));
