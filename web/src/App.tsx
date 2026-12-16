@@ -1,5 +1,7 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
+import { ArtistLookup } from "./components/ArtistLinks";
+import { SidebarSimpleIcon, GearSixIcon } from "@phosphor-icons/react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { AddToPlaylistDialog, ShortcutsDialog } from "./components/Dialogs";
 import { MiniPlayer, TabBar } from "./components/MobileChrome";
 import { NowPlayingSheet, PanelDrawer, SidePanel } from "./components/NowPlaying";
@@ -53,7 +55,7 @@ export default function App() {
   // the full sheet on phones, the docked panel (or drawer) on tablets and desktops.
   useEffect(() => {
     (window as { __musikeOpenNowPlaying?: () => void }).__musikeOpenNowPlaying = () => {
-      if (window.matchMedia(MD).matches) useUi.getState().openPanel("playing");
+      if (!iosNative && window.matchMedia(MD).matches) useUi.getState().openPanel("playing");
       else window.location.hash = NOW_PLAYING_HASH;
     };
     return () => {
@@ -114,23 +116,9 @@ export default function App() {
     if (saved) requestAnimationFrame(() => main.current?.scrollTo({ top: saved }));
   }, [location.pathname]);
 
-  // Keep the same player visible when rotating or changing Split View widths.
-  const isWide = useMediaQuery("(min-width: 1280px)");
-  const mode = isWide ? "column" : isMd ? "drawer" : "sheet";
-  const previous = useRef(mode);
-  useLayoutEffect(() => {
-    if (!iosNative || previous.current === mode) return;
-    const old = previous.current;
-    previous.current = mode;
-    const ui = useUi.getState();
-    const visible = hasTrack && (old === "column" ? ui.panelOpen : old === "drawer" ? ui.drawerOpen : location.hash === SHEET_HASH);
-    useUi.setState({panelOpen: visible && mode === "column", drawerOpen: visible && mode === "drawer",
-      panelTab: old === "sheet" ? "playing" : ui.panelTab});
-    if (mode === "sheet" && visible) navigate({ ...location, hash: SHEET_HASH });
-    if (mode !== "sheet" && location.hash === SHEET_HASH) navigate({ ...location, hash: "" }, { replace: true });
-  }, [mode, location, navigate, hasTrack]);
-
-  const sheetOpen = !isMd && location.hash === SHEET_HASH;
+  const tablet=iosNative && isMd;
+  const [sidebar,setSidebar]=useState(()=>localStorage.getItem("zidon.sidebar")==="open");
+  const sheetOpen = (iosNative || !isMd) && location.hash === SHEET_HASH;
   const closeSheet = () => {
     // Pop the history entry the sheet pushed, so Back and the close button behave the same.
     const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
@@ -141,8 +129,18 @@ export default function App() {
   return (
     <div className={cn("grain flex h-dvh flex-col bg-bg md:gap-2 md:p-2", iosNative && "zidon-shell", desktop && "md:pt-0")}>
       {desktop && <TitleBar />}
+      {tablet && <header className="z-top">
+        <button type="button" aria-label="Toggle sidebar" aria-expanded={sidebar} onClick={()=>{
+          setSidebar(!sidebar);localStorage.setItem("zidon.sidebar",sidebar?"closed":"open");
+        }}><SidebarSimpleIcon size={24}/></button>
+        {sidebar ? <strong>Zidon</strong> : <nav aria-label="Music">
+          {[[paths.home,"Home"],[paths.new,"New"],[paths.library,"Library"],[paths.search,"Search"]].map(([to,label])=>
+            <NavLink key={to} to={to} end={to==="/"}>{label}</NavLink>)}
+        </nav>}
+        <button type="button" aria-label="Settings" onClick={()=>openSettings()}><GearSixIcon size={23}/></button>
+      </header>}
       <div className="flex min-h-0 flex-1 md:gap-2">
-        <Rail />
+        {(!iosNative || (tablet && sidebar)) && <Rail />}
         <main
           ref={main}
           className={cn(
@@ -160,6 +158,7 @@ export default function App() {
               <Route path={paths.search} element={<Search />} />
               <Route path={paths.searchList} element={<BatchSearch />} />
               <Route path="/search/genre/:id" element={<Genre />} />
+              <Route path="/search/performer" element={<ArtistLookup />} />
               <Route path="/search/artist/:id" element={<Artist />} />
               <Route path="/search/album/:id" element={<Album />} />
               <Route path={paths.library} element={<Library />} />
@@ -170,7 +169,7 @@ export default function App() {
             </Routes>
           )}
         </main>
-        {panelOpen && hasTrack && <SidePanel />}
+        {!iosNative && panelOpen && hasTrack && <SidePanel />}
       </div>
 
       {!iosNative &&
@@ -183,7 +182,7 @@ export default function App() {
           </>
         ))}
 
-      <PanelDrawer />
+      {!iosNative && <PanelDrawer />}
       <NowPlayingSheet open={sheetOpen} onClose={closeSheet} />
       <FloatingVideo />
       <Theater />
