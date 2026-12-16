@@ -16,7 +16,7 @@ import { TrackMenu } from "./components/TrackMenu";
 import { FloatingVideo, Theater } from "./components/Video";
 import { MD, useMediaQuery } from "./hooks/useMediaQuery";
 import { useShortcuts } from "./hooks/useShortcuts";
-import { getT } from "./i18n";
+import { getT, useT } from "./i18n";
 import { capabilities } from "./lib/api";
 import { cn } from "./lib/format";
 import { legacyRedirect, NOW_PLAYING_HASH, paths } from "./lib/routes";
@@ -48,6 +48,8 @@ export default function App() {
   const isMd = useMediaQuery(MD);
   const panelOpen = useUi((s) => s.panelOpen);
   const hasTrack = usePlayer((s) => s.queue.length > 0);
+  const libraryFailed = useLibrary(s => s.status === "error");
+  const labels = useT();
   const loadLibrary = useLibrary((s) => s.load);
   const loadSystem = useSystem((s) => s.load);
   const main = useRef<HTMLElement>(null);
@@ -102,7 +104,11 @@ export default function App() {
   useEffect(() => {
     const el = main.current;
     if (!el) return;
-    const onScroll = () => scrollMemo.current.set(entryKey.current, el.scrollTop);
+    const onScroll = () => {
+      const memo = scrollMemo.current;
+      memo.set(entryKey.current, el.scrollTop);
+      if (memo.size > 100) memo.delete(memo.keys().next().value!);
+    };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
   }, []);
@@ -114,8 +120,10 @@ export default function App() {
     const saved = navigationType === "POP" ? scrollMemo.current.get(location.key) : undefined;
     main.current?.scrollTo({ top: 0 });
     // Pages that keep their data (genre, artist) render in full right away, so one frame is enough.
-    if (saved) requestAnimationFrame(() => main.current?.scrollTo({ top: saved }));
-  }, [location.pathname]);
+    if (!saved) return;
+    const frame = requestAnimationFrame(() => main.current?.scrollTo({ top: saved }));
+    return () => cancelAnimationFrame(frame);
+  }, [location.pathname, location.search]);
 
   const tablet=iosNative && isMd;
   const [sidebar,setSidebar]=useState(()=>localStorage.getItem("zidon.sidebar")==="open");
@@ -134,11 +142,11 @@ export default function App() {
         <button type="button" aria-label="Toggle sidebar" aria-expanded={sidebar} onClick={()=>{
           setSidebar(!sidebar);localStorage.setItem("zidon.sidebar",sidebar?"closed":"open");
         }}><SidebarSimpleIcon size={24}/></button>
-        {sidebar ? <strong>Zidon</strong> : <nav aria-label="Music">
-          {[[paths.home,"Home"],[paths.new,"New"],[paths.library,"Library"],[paths.search,"Search"]].map(([to,label])=>
+        {sidebar ? <strong>Zidon</strong> : <nav aria-label={labels.nav.main}>
+          {[[paths.home,labels.nav.home],[paths.new,labels.nav.new],[paths.library,labels.nav.library],[paths.search,labels.nav.search]].map(([to,label])=>
             <NavLink key={to} to={to} end={to==="/"}>{label}</NavLink>)}
         </nav>}
-        <button type="button" aria-label="Settings" onClick={()=>openSettings()}><GearSixIcon size={23}/></button>
+        <button type="button" aria-label={labels.nav.settings} onClick={()=>openSettings()}><GearSixIcon size={23}/></button>
       </header>}
       <div className="flex min-h-0 flex-1 md:gap-2">
         {(!iosNative || (tablet && sidebar)) && <Rail />}
@@ -150,6 +158,10 @@ export default function App() {
             "md:pb-0",
           )}
         >
+          {libraryFailed && <div role="alert" className="safe-top mx-4 my-3 flex items-center justify-between gap-3 rounded-xl bg-surface-2 px-4 py-3 text-sm">
+            <span>{labels.library.loadError}</span>
+            <button className="min-h-11 shrink-0 font-semibold text-accent-text" onClick={() => void loadLibrary()}>{labels.common.retry}</button>
+          </div>}
           {legacy ? (
             <Navigate to={legacy} replace />
           ) : (

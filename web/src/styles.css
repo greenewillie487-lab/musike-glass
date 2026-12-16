@@ -382,3 +382,5 @@ body img, body a { -webkit-user-drag: none; }
 .zc header select{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .zc-grid.zc-songs .zc-track{height:56px}
 @media(max-width:360px){.zc header:has(label) strong{left:39%;font-size:15px}.zc header select{font-size:14px;padding-left:10px;padding-right:27px}.zc header label svg{right:7px}}
+
+@media (min-width: 768px) { .zidon-shell [data-home-settings] { display: none; } }
