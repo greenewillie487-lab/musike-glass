@@ -152,7 +152,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     });
   }
 
-  function load(index: number, opts: { autoplay?: boolean; startAt?: number } = {}) {
+  function load(index: number, opts: { autoplay?: boolean; startAt?: number; fade?: number; source?: string } = {}) {
     const s = get();
     const track = s.queue[index];
     if (!track) return;
@@ -177,6 +177,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
 
     const kind = kindFor(track);
     const media = mediaFor(kind);
+    if (media === audio && nativeAudio.prime && !opts.fade && !media.paused) media.pause();
     const other = mediaFor(kind === "video" ? "audio" : "video");
     other.pause();
     if (other.getAttribute("src")) {
@@ -199,14 +200,15 @@ export const usePlayer = create<PlayerState>((set, get) => {
       duration: track.duration,
       buffered: 0,
     });
-    media.volume = s.volume;
+    if (media !== audio || !nativeAudio.prime) media.volume = s.volume;
     media.muted = s.muted;
     const start = (src: string) => {
+      if (media === audio) nativeAudio.transition?.(opts.fade ?? 0);
       media.src = src;
       if (autoplay) play(media);
     };
     // The server's proxy URL is known right away; on Android the stream is first resolved on the phone.
-    const source = streamSource(mediaIdFor(track, kind), kind, s.quality);
+    const source = opts.source ?? streamSource(mediaIdFor(track, kind), kind, s.quality);
     if (typeof source === "string") start(source);
     else {
       const mine = token;
@@ -218,14 +220,20 @@ export const usePlayer = create<PlayerState>((set, get) => {
     setMetadata(track);
   }
 
+  let radioRequest = 0;
   async function continueWithRadio() {
     const s = get();
     const last = s.queue[s.index];
     if (!last) return;
+    const generation = token, request = ++radioRequest;
+    const current = () => generation === token && request === radioRequest &&
+      get().queue[get().index] === last && get().statusText === "fetchingRadio";
     set({ status: "loading", statusText: "fetchingRadio" });
     try {
       const known = new Set(get().queue.map((t) => t.id));
       const more = (await api.radio(last.id)).filter((t) => !known.has(t.id)).slice(0, 25);
+      if (!current()) return;
+      if (get().queue[get().index + 1]) return load(get().index + 1);
       if (!more.length) throw new Error("empty");
       set((st) => ({
         queue: [...st.queue, ...more],
@@ -234,7 +242,32 @@ export const usePlayer = create<PlayerState>((set, get) => {
       toast(getT().player.radioContinuing(last.title));
       load(get().index + 1);
     } catch {
+      if (!current()) return;
       set({ status: "paused", statusText: null, position: 0 });
+    }
+  }
+
+  const nativeAudio = audio as HTMLAudioElement & { prime?:(url:string)=>void; transition?:(seconds:number)=>void };
+  let primed: {generation:number; track:Track; url?:string} | undefined;
+  function prepareTransition(media: HTMLMediaElement) {
+    if (media !== audio || !nativeAudio.prime || !Number.isFinite(media.duration)) return;
+    const s = get(), next = s.queue[s.index + 1];
+    const left = media.duration - media.currentTime;
+    if (left > 20 || left <= 0 || !next || s.repeat === "one" || s.status !== "playing") return;
+    if (primed?.generation !== token || primed.track !== next) {
+      const entry = {generation:token, track:next, url:""};
+      primed = entry;
+      Promise.resolve(streamSource(next.id, "audio", s.quality)).then(url => {
+        if (entry === primed && entry.generation === token && get().queue[get().index+1] === next) {
+          entry.url = url;
+          nativeAudio.prime?.(url);
+        }
+      }).catch(() => {});
+      return;
+    }
+    const seconds = Math.min(8, Number(localStorage.getItem("zidon.fade")) || 0);
+    if (primed.url && left <= seconds && left > 0.6 && media.duration > seconds*2) {
+      load(s.index + 1, {source:primed.url, fade:left});
     }
   }
 
@@ -293,6 +326,8 @@ export const usePlayer = create<PlayerState>((set, get) => {
     const url = media.currentSrc || media.src;
     if (capabilities.retryOnError && retriedToken !== mine) {
       const at = media.currentTime || get().position;
+      // Invalidate the cached URL before the retry on iOS.
+      if (nativeAudio.prime) void explainStreamError(url).catch(() => {});
       load(get().index, { startAt: at, autoplay: true });
       retriedToken = token;
       return;
@@ -327,7 +362,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
       syncPlaybackState();
     });
     media.addEventListener("pause", () => {
-      if (!isActive() || media.ended || get().status === "loading" || get().status === "error") return;
+      if (!isActive() || media.ended || get().status === "error") return;
       set({ status: "paused" });
       syncPlaybackState();
     });
@@ -337,6 +372,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     media.addEventListener("timeupdate", () => {
       if (!isActive() || pendingSeek > 0) return;
       if (Math.abs(media.currentTime - get().position) >= 0.2) set({ position: media.currentTime });
+      prepareTransition(media);
       syncSystemMedia(); // throttled on the other side
     });
     media.addEventListener("volumechange", () => {
@@ -442,8 +478,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
       if (i > s.index) return set({ queue, original });
       // Removing the current track: move on to whatever takes its place.
       set({ queue, original });
-      if (queue[i]) load(i, { autoplay: s.status === "playing" });
+      if (queue[i]) load(i, { autoplay: s.status === "playing" || s.status === "loading" });
       else {
+        token++;
         activeMedia()?.pause();
         loaded = null;
         set({ index: Math.max(0, queue.length - 1), status: queue.length ? "paused" : "idle", position: 0 });
@@ -461,7 +498,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
     startRadio: async (track) => {
       toast(getT().player.startingRadio(track.title));
       try {
+        const request = ++radioRequest, generation = token;
         const related = await api.radio(track.id);
+        if (request !== radioRequest || generation !== token) return;
         get().playList([track, ...related.filter((t) => t.id !== track.id)], 0);
       } catch (e) {
         toast((e as Error).message, "error");
@@ -470,6 +509,16 @@ export const usePlayer = create<PlayerState>((set, get) => {
 
     toggle: () => {
       const s = get();
+      if (s.status === "loading") {
+        token++;
+        radioRequest++;
+        const media = activeMedia();
+        loaded = null;
+        media?.pause();
+        set({ status: "paused", statusText: null });
+        syncPlaybackState();
+        return;
+      }
       const track = s.queue[s.index];
       if (!track) return;
       const kind = kindFor(track);
@@ -560,7 +609,8 @@ export const usePlayer = create<PlayerState>((set, get) => {
   };
 });
 
-audio.volume = videoEl.volume = usePlayer.getState().volume;
+videoEl.volume = usePlayer.getState().volume;
+if (!("prime" in audio)) audio.volume = videoEl.volume;
 audio.muted = videoEl.muted = usePlayer.getState().muted;
 
 export const selectCurrent = (s: PlayerState): Track | null => s.queue[s.index] ?? null;
@@ -571,10 +621,13 @@ export const selectCurrent = (s: PlayerState): Track | null => s.queue[s.index] 
 
 function persist() {
   const s = usePlayer.getState();
+  const offset = Math.max(0, Math.min(s.index - 100, s.queue.length - 500));
+  const saved = s.queue.slice(offset, offset + 500);
+  const keep = new Set(saved);
   const data: Saved = {
-    queue: s.queue.slice(0, 500),
-    original: s.original?.slice(0, 500) ?? null,
-    index: s.index,
+    queue: saved,
+    original: s.original?.filter(track => keep.has(track)) ?? null,
+    index: Math.max(0, s.index - offset),
     position: s.position,
     volume: s.volume,
     muted: s.muted,
@@ -643,8 +696,8 @@ function syncPositionState() {
 if (systemMedia) {
   const p = () => usePlayer.getState();
   systemMedia.onAction((action, position) => {
-    if (action === "play" && p().status !== "playing") p().toggle();
-    else if (action === "pause" && p().status === "playing") p().toggle();
+    if (action === "play" && p().status !== "playing" && p().status !== "loading") p().toggle();
+    else if (action === "pause" && (p().status === "playing" || p().status === "loading")) p().toggle();
     else if (action === "next") p().next();
     else if (action === "previous") p().prev();
     else if (action === "seek" && position != null) p().seek(position);
@@ -655,8 +708,8 @@ if ("mediaSession" in navigator) {
   const ms = navigator.mediaSession;
   const p = () => usePlayer.getState();
   const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
-    ["play", () => p().status !== "playing" && p().toggle()],
-    ["pause", () => p().status === "playing" && p().toggle()],
+    ["play", () => p().status !== "playing" && p().status !== "loading" && p().toggle()],
+    ["pause", () => (p().status === "playing" || p().status === "loading") && p().toggle()],
     ["previoustrack", () => p().prev()],
     ["nexttrack", () => p().next()],
     ["seekto", (d) => d.seekTime != null && p().seek(d.seekTime)],
@@ -681,3 +734,25 @@ export function useStatusText(): string | null {
   if (note === null) return null;
   return typeof note === "string" ? t.player.status[note] : note.error;
 }
+
+// Native countdown continues when WebKit is suspended. The web fallback also handles a pending stream.
+let sleepHandle: number | undefined;
+function expireSleep() {
+  const deadline = Number(localStorage.getItem("zidon.sleep"));
+  if (!deadline || deadline > Date.now() + 500) return;
+  localStorage.removeItem("zidon.sleep");
+  const player = usePlayer.getState();
+  if (player.status === "playing" || player.status === "loading") player.toggle();
+  window.dispatchEvent(new Event("zidon-timer"));
+}
+function scheduleSleep() {
+  window.clearTimeout(sleepHandle);
+  const until = Number(localStorage.getItem("zidon.sleep")) || 0;
+  const host = window as Window & {webkit?:{messageHandlers?:{musikeAudio?:{postMessage:(message:unknown)=>void}}}};
+  host.webkit?.messageHandlers?.musikeAudio?.postMessage({cmd:"sleep",until});
+  if (until) sleepHandle = window.setTimeout(expireSleep, Math.max(0, until - Date.now()));
+}
+window.addEventListener("zidon-expired", expireSleep);
+window.addEventListener("zidon-timer", scheduleSleep);
+document.addEventListener("visibilitychange", expireSleep);
+scheduleSleep();
