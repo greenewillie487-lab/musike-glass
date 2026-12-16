@@ -20,6 +20,10 @@ import { useLibrary } from "../stores/library";
 
 /** An album, its tracks in their original order: play it whole, shuffle it, save it or pick from it. */
 export default function Album() {
+  const { id } = useParams();
+  return <AlbumBody key={id} />;
+}
+function AlbumBody() {
   const { id = "" } = useParams();
   const location = useLocation();
   const lang = useI18n((s) => s.lang);

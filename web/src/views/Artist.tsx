@@ -33,6 +33,10 @@ import { useUi } from "../stores/ui";
 
 /** An artist's greatest hits, ready to pick from. */
 export default function Artist() {
+  const { id } = useParams();
+  return <ArtistBody key={id} />;
+}
+function ArtistBody() {
   const { id = "" } = useParams();
   const location = useLocation();
   const lang = useI18n((s) => s.lang);
