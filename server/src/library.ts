@@ -27,6 +27,7 @@ async function load(): Promise<Library> {
   if (state) return state;
   if (!storage) throw new Error("Library storage not configured");
   const json = await storage.read();
+  if (state) return state; // Another caller may have finished the first read.
   state = json ? (JSON.parse(json) as Library) : { favorites: [], playlists: [], history: [] };
   return state;
 }
@@ -34,7 +35,8 @@ async function load(): Promise<Library> {
 /** Serialized writes so concurrent requests never interleave. */
 function persist(): Promise<void> {
   const snapshot = JSON.stringify(state, null, 2);
-  writeChain = writeChain.then(() => storage!.write(snapshot));
+  const target = storage!;
+  writeChain = writeChain.catch(() => {}).then(() => target.write(snapshot));
   return writeChain;
 }
 
