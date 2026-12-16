@@ -60,7 +60,7 @@ export interface Prepared {
  * Media Session can't reach them: the Android app. Absent elsewhere.
  */
 export interface SystemMedia {
-  setTrack(track: { title: string; artist: string; album: string; artwork: string }): void;
+  setTrack(track: { title: string; artist: string; album: string; artwork: string; thumbnail?: string }): void;
   setState(state: { playing: boolean; position: number; duration: number }): void;
   onAction(handler: (action: "play" | "pause" | "next" | "previous" | "seek", position?: number) => void): void;
 }
