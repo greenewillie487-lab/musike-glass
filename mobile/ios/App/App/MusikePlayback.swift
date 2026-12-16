@@ -1,3 +1,4 @@
+import AppIntents
 import AVFoundation
 import Capacitor
 import MediaPlayer
@@ -11,6 +12,35 @@ import WebKit
 /// both platforms is the one already written for Android.
 final class MusikePlayback: NSObject, WKScriptMessageHandler {
     private weak var webView: WKWebView?
+    weak var audio: MusikeAudio?
+    private static weak var active: MusikePlayback?
+    private static var pending: (action: String, deadline: Date)?
+
+    // Siri can launch us before the queue and the JS action handler exist.
+    static func shortcut(_ action: String) {
+        if let active, active.webView != nil {
+            active.send(action)
+        } else {
+            pending = (action, Date().addingTimeInterval(30))
+        }
+    }
+
+    private func ready() {
+        Self.active = self
+        guard let request = Self.pending else { return }
+        Self.pending = nil
+        if request.deadline > Date() { send(request.action) }
+    }
+
+    func nativeState(_ playing: Bool, position: Double?) {
+        let seconds: Double = position.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 0
+        let duration = number(nowPlaying[MPMediaItemPropertyPlaybackDuration])
+        nowPlaying[MPNowPlayingInfoPropertyElapsedPlaybackTime] = seconds
+        nowPlaying[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
+        publish(state: playing ? .playing : .paused)
+        host?.setPlaying(playing: playing, progress: duration > 0 ? seconds / duration : 0)
+    }
+
     /// The view controller owns the on-screen miniplayer; the web's track/state messages drive it through here.
     weak var host: MusikeWebViewController?
     private var nowPlaying: [String: Any] = [:]
@@ -72,7 +102,8 @@ final class MusikePlayback: NSObject, WKScriptMessageHandler {
         var js = "window.__musikeMediaAction && window.__musikeMediaAction('\(action)')"
         if let position { js = "window.__musikeMediaAction && window.__musikeMediaAction('\(action)', \(position))" }
         DispatchQueue.main.async { [weak self] in
-            self?.webView?.evaluateJavaScript(js)
+            guard let self, self.audio?.handleRemote(action) != true else { return }
+            self.webView?.evaluateJavaScript(js)
         }
     }
 
@@ -84,7 +115,8 @@ final class MusikePlayback: NSObject, WKScriptMessageHandler {
               let type = body["type"] as? String
         else { return }
         switch type {
-        case "track": setTrack(body)
+        case "ready": ready()
+        case "track": audio?.trackChanging(); setTrack(body)
         case "state": setState(body)
         default: break
         }
@@ -105,7 +137,6 @@ final class MusikePlayback: NSObject, WKScriptMessageHandler {
         nowPlaying[MPNowPlayingInfoPropertyElapsedPlaybackTime] = number(body["position"])
         nowPlaying[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
         if number(body["duration"]) > 0 { nowPlaying[MPMediaItemPropertyPlaybackDuration] = number(body["duration"]) }
-        if playing { try? AVAudioSession.sharedInstance().setActive(true) }
         publish(state: playing ? .playing : .paused)
         let duration = number(body["duration"])
         host?.setPlaying(playing: playing, progress: duration > 0 ? number(body["position"]) / duration : 0)
@@ -188,5 +219,42 @@ final class MusikePlayback: NSObject, WKScriptMessageHandler {
         }
         tasks[url] = task
         task.resume()
+    }
+}
+
+@available(iOS 16.0, *)
+struct ResumeZidonIntent: AppIntent {
+    static var title: LocalizedStringResource = "Resume Zidon"
+    static var openAppWhenRun: Bool = true
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        MusikePlayback.shortcut("resume")
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct ZidonFavoritesIntent: AppIntent {
+    static var title: LocalizedStringResource = "Play Zidon Favorites"
+    static var openAppWhenRun: Bool = true
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        MusikePlayback.shortcut("favorites")
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct ZidonShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: ResumeZidonIntent(), phrases: [
+            "Resume \(.applicationName)",
+            "Resume music in \(.applicationName)",
+            "Play music in \(.applicationName)"
+        ], shortTitle: "Resume Zidon", systemImageName: "play.fill")
+        AppShortcut(intent: ZidonFavoritesIntent(), phrases: [
+            "Play my favorites in \(.applicationName)",
+            "Play favorites on \(.applicationName)"
+        ], shortTitle: "Play Favorites", systemImageName: "heart.fill")
     }
 }

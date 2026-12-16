@@ -31,6 +31,7 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.interruptedWhilePlaying = false
+            self.wantsPlayback = false
             self.finishRamp()
             self.player?.pause()
             self.emit("sleep")
@@ -45,7 +46,19 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
     private let routePicker = AVRoutePickerView(frame: CGRect(x: -100, y: 0, width: 44, height: 44))
     private let volumeView = MPVolumeView(frame: CGRect(x: -4000, y: -100, width: 10, height: 10))
     private var volumeObservation: NSKeyValueObservation?
-    private var interruptionObserver: NSObjectProtocol?
+    private var sessionObservers: [NSObjectProtocol] = []
+    private var wantsPlayback = false
+    private var currentStream = false
+    weak var controls: MusikePlayback?
+
+    func trackChanging() {
+        currentStream = false
+        interruptedWhilePlaying = false
+    }
+
+    deinit {
+        sessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
     /// Whether the interruption caught us mid-song — only then do we resume when the audio returns.
     private var interruptedWhilePlaying = false
 
@@ -58,38 +71,84 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
             self?.emitVolume()
         }
         emitVolume()
-        // TikTok, Snapchat's camera and phone calls all steal the audio session; iOS pauses the
-        // player and tells us. Remember we were playing so the music comes back when the audio does.
-        interruptionObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            self?.handleInterruption(note)
+        sessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        sessionObservers.removeAll()
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+        sessionObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                                  object: session, queue: .main) { [weak self] note in
+            guard let self, let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
+                  let old = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription,
+                  old.outputs.contains(where: { [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }),
+                  session.currentRoute.outputs.contains(where: { $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver })
+            else { return }
+            self.stopForUser()
+        })
+        if #available(iOS 27.0, *) {
+            sessionObservers.append(center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification,
+                                                      object: session, queue: .main) { [weak self] note in
+                guard let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext,
+                      context.source != .app else { return }
+                self?.interrupted()
+            })
+            sessionObservers.append(center.addObserver(forName: AVAudioSession.resumptionRecommendationNotification,
+                                                      object: session, queue: .main) { [weak self] note in
+                guard let context = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext else { return }
+                self?.resumeIfAllowed(context.recommendation == .shouldResume)
+            })
+        } else {
+            sessionObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification,
+                                                      object: session, queue: .main) { [weak self] note in
+                guard let info = note.userInfo, let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+                if type == .began { self?.interrupted() }
+                if type == .ended {
+                    let flags = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                    self?.resumeIfAllowed(AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume))
+                }
+            })
         }
     }
 
-    private func handleInterruption(_ note: Notification) {
-        guard let info = note.userInfo,
-              let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
-        switch type {
-        case .began:
-            finishRamp()
-            interruptedWhilePlaying = (player?.rate ?? 0) > 0
-            if interruptedWhilePlaying {
-                player?.pause()
-                emit("pause")
-            }
-        case .ended:
-            // The other app handed the audio back (TikTok on close, Snapchat eventually). If the
-            // interruption caught us playing, pick up exactly where we were — like Apple Music.
-            if interruptedWhilePlaying {
-                interruptedWhilePlaying = false
-                let flags = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                if AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume) { play() }
-            }
-        @unknown default:
-            break
+    private func interrupted() {
+        // iOS may have already set rate to zero by the time this arrives.
+        guard wantsPlayback, !ended, currentStream else { return }
+        interruptedWhilePlaying = true
+        pauseLoaded()
+    }
+
+    private func resumeIfAllowed(_ allowed: Bool) {
+        guard interruptedWhilePlaying else { return }
+        interruptedWhilePlaying = false
+        if allowed && currentStream && !ended { play() }
+    }
+
+    private func pauseLoaded() {
+        wantsPlayback = false
+        finishRamp()
+        player?.pause()
+        controls?.nativeState(false, position: player?.currentTime().seconds)
+        emit("pause")
+    }
+
+    private func stopForUser() {
+        interruptedWhilePlaying = false
+        if currentStream { pauseLoaded() }
+    }
+
+    // Answer hardware controls without waiting for a suspended web view.
+    func handleRemote(_ action: String) -> Bool {
+        guard currentStream, let player, item?.status == .readyToPlay, !ended else { return false }
+        switch action {
+        case "pause": stopForUser()
+        case "toggle":
+            if player.timeControlStatus == .paused { play() } else { stopForUser() }
+        case "resume", "play":
+            if player.timeControlStatus == .paused { play() }
+        default: return false
         }
+        return true
     }
 
     /// Hardware buttons, Control Center and the app slider all land here, so the web is told on every change.
@@ -188,6 +247,7 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
         case "play":
             play()
         case "pause":
+            wantsPlayback = false
             finishRamp()
             interruptedWhilePlaying = false
             player?.pause()
@@ -279,11 +339,15 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
         newPlayer.isMuted = muted
         player = newPlayer
         item = newItem
+        currentStream = true
         if outgoing != nil { beginRamp(fade) }
         playbackObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] source, _ in
             DispatchQueue.main.async { [weak self, weak source] in
                 guard let self, let source, source === self.player else { return }
-                if source.timeControlStatus == .playing { self.emit("playing") }
+                if source.timeControlStatus == .playing && self.wantsPlayback {
+                    self.controls?.nativeState(true, position: source.currentTime().seconds)
+                    self.emit("playing")
+                }
                 if source.timeControlStatus == .waitingToPlayAtSpecifiedRate { self.emit("waiting") }
             }
         }
@@ -333,10 +397,18 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
     }
 
     private func play() {
+        guard let player else { return }
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
-        try? session.setActive(true)
-        player?.play()
+        do {
+            if session.category != .playback { try session.setCategory(.playback, mode: .default) }
+            try session.setActive(true)
+        } catch {
+            pauseLoaded()
+            return
+        }
+        interruptedWhilePlaying = false
+        wantsPlayback = true
+        player.play()
     }
 
     private func seek(_ to: Double) {
@@ -362,6 +434,8 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
         if let ticker { player?.removeTimeObserver(ticker) }
         ticker = nil
         playbackObservation = nil
+        currentStream = false
+        wantsPlayback = false
         interruptedWhilePlaying = false
         statusObservation = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
