@@ -1,12 +1,12 @@
 const {stripTypeScriptTypes}=require('node:module'), fs=require('node:fs'), assert=require('node:assert/strict');
-const calls=[],storage=new Map(),window=new EventTarget(),document=new EventTarget();
+const metadata=[],calls=[],storage=new Map(),window=new EventTarget(),document=new EventTarget();
 Object.assign(window,{setTimeout,clearTimeout,webkit:{messageHandlers:{musikeAudio:{postMessage:m=>calls.push(m)}}}});
 globalThis.window=window;globalThis.webkit=window.webkit;
 function read(file){return stripTypeScriptTypes(fs.readFileSync('web/src/'+file+'.ts','utf8').replace(/^import .*$/gm,'').replace(/^export /gm,'').replace('constructor(private to: number) {}','constructor(to: number) {this.to=to}').replace('constructor(private bridge: Bridge) {','constructor(bridge: Bridge) {').replace('super();','super();this.bridge=bridge;'))}
 const createAudio=new Function(read('lib/audio')+'\nreturn createAudio')();
 document.createElement=()=>Object.assign(new EventTarget(),{setAttribute(){},getAttribute(){return null},pause(){},load(){}});
 let state,resolveSlow,radio,recorded=0;
-const env={window,document,createAudio,localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},create:fn=>{state=fn(v=>Object.assign(state,typeof v==='function'?v(state):v),()=>state);return {getState:()=>state}},streamSource:id=>id==='pending'?new Promise(r=>resolveSlow=r):Promise.resolve('https://test.invalid/'+id),systemMedia:null,capabilities:{video:false,retryOnError:true},setInterval(){},addEventListener(){},api:{radio:()=>new Promise(r=>radio=r),prepare:async()=>{}},getT:()=>({player:{startingRadio:()=>''}}),toast(){},useLibrary:{getState:()=>({recordPlay:()=>recorded++})}};
+const env={window,document,createAudio,localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},create:fn=>{state=fn(v=>Object.assign(state,typeof v==='function'?v(state):v),()=>state);return {getState:()=>state}},streamSource:id=>id==='pending'?new Promise(r=>resolveSlow=r):Promise.resolve('https://test.invalid/'+id),shuffled:a=>a.slice().reverse(),systemMedia:{setTrack:m=>metadata.push(m),setState(){},onAction(){}},capabilities:{video:false,retryOnError:true},setInterval(){},addEventListener(){},api:{radio:()=>new Promise(r=>radio=r),prepare:async()=>{}},getT:()=>({player:{startingRadio:()=>''}}),toast(){},useLibrary:{getState:()=>({recordPlay:()=>recorded++})}};
 const {persist,audio}=new Function(...Object.keys(env),read('player/player')+'\nreturn {persist,audio} ')(...Object.values(env));
 const tick=()=>new Promise(r=>setImmediate(r)), track=id=>({id,duration:180,kind:'song',title:id}), event=globalThis.__musikeAudioEvent;
 (async()=>{
@@ -16,5 +16,61 @@ state.next();state.playList([track('c')]);radio([track('old')]);await tick();ass
 state.playList(Array.from({length:680},(_,i)=>track(String(i))),635);await tick();persist();const data=JSON.parse(storage.get('musike:player'));assert.equal(data.queue[data.index].id,'635');
 event('ready',{duration:180});event('playing');event('time',{position:165});await tick();assert(calls.some(x=>x.cmd==='prime'));storage.set('zidon.fade','4');event('time',{position:177});await tick();assert(calls.some(x=>x.cmd==='load'&&x.fade===3));assert.equal(state.index,636);
 event('playing');storage.set('zidon.sleep',String(Date.now()-50));event('sleep');assert.equal(state.status,'paused');
+// Exercise a fresh module instance against serialized player state.
+const restart=()=>new Function(...Object.keys(env),read('player/player')+'\nreturn usePlayer.getState()')(...Object.values(env));
+const album=['one','two','three'].map(id=>({...track(id),art:'https://test.invalid/full',thumb:'https://test.invalid/small'}));
+state.playList(album,1);await tick();
+assert.equal(metadata.at(-1).thumbnail,album[1].thumb);
+state.toggleShuffle();persist();
+const before=metadata.length;
+const restored=restart();
+restored.toggleShuffle();
+assert.deepEqual(restored.queue.map(t=>t.id),['one','two','three'],'unshuffle after restart');
+assert.equal(restored.index,1);
+assert.equal(metadata.length,before+1,'restore native metadata without browser MediaSession');
+assert.equal(metadata.at(-1).title,'two');
+let lookups=0;
+env.capabilities.video=true;
+env.api.videoFor=async()=>{ if(++lookups===1)throw Error('offline');return null };
+restored.playList([track('clip')]);await tick();event('playing');
+restored.setPreferVideo(true);await tick();
+assert.equal(lookups,1,'failed clip lookup should fall back without retry loop');
+assert.equal(restored.mediaKind,'audio');
+assert.equal(restored.status,'loading');
+// Two concurrent cold reads and a transient disk failure must not disable later writes.
+const librarySource=stripTypeScriptTypes(fs.readFileSync('server/src/library.ts','utf8').replace(/^import .*$/gm,'').replace(/^export /gm,''));
+const lib=new Function(librarySource+'\nreturn {useLibraryStorage,addFavorite,pushHistory,getLibrary}')();
+let disk=null,failWrite=false;
+lib.useLibraryStorage({read:async()=>disk,write:async snapshot=>{if(failWrite)throw Error('full');disk=snapshot}});
+await Promise.all([lib.addFavorite(album[0]),lib.pushHistory(album[1])]);
+assert.equal(JSON.parse(disk).favorites.length,1);
+assert.equal(JSON.parse(disk).history.length,1);
+failWrite=true;
+await assert.rejects(lib.pushHistory(album[2]),/full/);
+failWrite=false;
+await lib.addFavorite(album[2]);
+assert.equal(JSON.parse(disk).favorites.length,2);
+const backup=new Function('getT',read('lib/backup')+'\nreturn readBackup')(()=>({backup:{notBackup:'invalid'}}));
+const file=library=>({text:async()=>JSON.stringify({format:'zidon-backup',version:1,exportedAt:new Date().toISOString(),library})});
+await assert.rejects(backup(file({playlists:[null],favorites:[],history:[]})),/invalid/);
+await backup(file(JSON.parse(disk)));
+const charts=read('lib/charts');
+const parseCharts=new Function(charts.slice(charts.indexOf('function parseShelves'),charts.indexOf('const shelfCache'))+'\nreturn parseShelves')();
+const sections=['Top Songs','Top Albums','Top Playlists','Top Videos','Daily Top 100','City Charts'].map(title=>({header:{item:{titleLink:{title}}},items:[{title,artwork:{dictionary:{url:'https://test.invalid/{w}/{h}.{f}'}}}]}));
+const parsed=parseCharts(JSON.stringify({data:[{data:{sections:[{header:sections[0].header},...sections]}}]}));
+assert.equal(Object.keys(parsed).length,6);
+assert.equal(parsed['Top Videos'][0].artworkUrl100,'https://test.invalid/480/270.jpg');
+const native=stripTypeScriptTypes(fs.readFileSync('web/src/native/api.ts','utf8')).replace(/^export /gm,'');
+let networkCalls=0;
+const stat={stat:async()=>({size:4096,uri:'file:///song.m4a'})};
+const source=new Function('Filesystem','Directory','resolveAudio',native.slice(native.indexOf('async function streamSource'),native.indexOf('async function explainStreamError'))+'\nreturn streamSource')(stat,{Data:'data'},async()=>{networkCalls++;return {url:'https://test.invalid/song'}});
+assert.equal(await source('12345678901'),'file:///song.m4a');
+assert.equal(networkCalls,0);
+stat.stat=async()=>({size:0,uri:'file:///song.m4a'});
+assert.equal(await source('12345678901'),'https://test.invalid/song');
+assert.equal(networkCalls,1);
+console.log('PASS six chart sections and offline file selection');
+console.log('PASS concurrent library loading, write recovery, backup validation');
+console.log('PASS metadata, shuffle restore, clip fallback');
 console.log('PASS pending cancellation, seek reset, stale radio, queue persistence, transition and sleep timer')
 })().catch(e=>{console.error(e);process.exitCode=1})
