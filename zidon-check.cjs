@@ -55,6 +55,24 @@ const file=library=>({text:async()=>JSON.stringify({format:'zidon-backup',versio
 await assert.rejects(backup(file({playlists:[null],favorites:[],history:[]})),/invalid/);
 await backup(file(JSON.parse(disk)));
 const charts=read('lib/charts');
+let selected=null;
+const results=[{title:'Open Letter',artist:'Other Artist'},{title:'Open Letter (Live)',artist:'Lil Wayne'},{title:'Open Letter',artist:'Lil Wayne'}];
+const testApi={search:async()=>results};
+const player={queue:[],index:0,playTrack:t=>{selected=t}};
+const playChart=new Function('api','usePlayer','window',charts.slice(charts.indexOf('function chartMatch'),charts.indexOf('function useCharts'))+'\nreturn playChartSong')(testApi,{getState:()=>player},{location:{href:'/'}})
+const requested={name:'Open Letter',artistName:'Lil Wayne'};
+assert.equal(await playChart(requested),true);
+assert.equal(selected,results[2]);
+assert.equal(await playChart({...requested,artistName:'Wayne'}),false);
+let delayed;
+testApi.search=()=>new Promise(resolve=>delayed=resolve);
+selected=null;
+const pendingChart=playChart(requested);
+player.index++;
+delayed(results);
+await pendingChart;
+assert.equal(selected,null);
+console.log('PASS chart match, alternate version, late response');
 const parseCharts=new Function(charts.slice(charts.indexOf('function parseShelves'),charts.indexOf('const shelfCache'))+'\nreturn parseShelves')();
 const sections=['Top Songs','Top Albums','Top Playlists','Top Videos','Daily Top 100','City Charts'].map(title=>({header:{item:{titleLink:{title}}},items:[{title,artwork:{dictionary:{url:'https://test.invalid/{w}/{h}.{f}'}}}]}));
 const parsed=parseCharts(JSON.stringify({data:[{data:{sections:[{header:sections[0].header},...sections]}}]}));
