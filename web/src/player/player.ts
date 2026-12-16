@@ -217,6 +217,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
     });
     if (media !== audio || !nativeAudio.prime) media.volume = s.volume;
     media.muted = s.muted;
+    // Invalidate the previous native stream before even a preloaded crossfade starts.
+    setMetadata(track);
+    persist();
     const start = (src: string) => {
       if (media === audio) nativeAudio.transition?.(opts.fade ?? 0);
       media.src = src;
@@ -232,7 +235,6 @@ export const usePlayer = create<PlayerState>((set, get) => {
         (err: ApiError) => mine === token && report(err.message, err.code),
       );
     }
-    setMetadata(track);
   }
 
   let radioRequest = 0;
@@ -379,6 +381,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     media.addEventListener("pause", () => {
       if (!isActive() || media.ended || get().status === "error") return;
       set({ status: "paused" });
+      persist();
       syncPlaybackState();
     });
     media.addEventListener("waiting", () => {
@@ -712,7 +715,23 @@ function syncPositionState() {
 
 if (systemMedia) {
   const p = () => usePlayer.getState();
+  let request = 0;
   systemMedia.onAction((action, position) => {
+    const ticket = ++request;
+    if (action === "favorites" || (action === "resume" && !selectCurrent(p()))) {
+      const queue = p().queue, index = p().index;
+      void api.library().then(library => {
+        if (request !== ticket || queue !== p().queue || index !== p().index) return;
+        if (action === "favorites") {
+          if (library.favorites.length) p().playList(library.favorites);
+          else toast("Add a song to Favorites first.");
+        } else if (library.history.length) p().playList(library.history);
+        else toast("Play a song in Zidon first.");
+      }).catch(() => toast(getT().library.loadError, "error"));
+      return;
+    }
+    if (action === "toggle") return p().toggle();
+    if (action === "resume") action = "play";
     if (action === "play" && p().status !== "playing" && p().status !== "loading") p().toggle();
     else if (action === "pause" && (p().status === "playing" || p().status === "loading")) p().toggle();
     else if (action === "next") p().next();
