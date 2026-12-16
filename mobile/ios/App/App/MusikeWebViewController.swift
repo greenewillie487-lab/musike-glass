@@ -131,6 +131,8 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
     private var progressWidthConstraint: NSLayoutConstraint?
     private let activePill = UIVisualEffectView(frame: .zero)
     private let activePillTint = UIView()
+    private var playerSheetVisible = false
+    private var usesTabletNavigation: Bool { view.bounds.width >= 768 }
     private var tabBarBottomConstraint: NSLayoutConstraint?
     /// One stored container for the whole fixed-size chrome (tab bar + mini
     /// player). Scroll only translates/fades this unit; no subview is added,
@@ -635,7 +637,8 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
             // Route through the scroll master so it stays the only runtime writer.
             applyScrollMaster(offsetY: 0)
         }
-        tabBar.isHidden = sheetOpen
+        playerSheetVisible = sheetOpen
+        tabBar.isHidden = sheetOpen || usesTabletNavigation
         miniGlass.isHidden = sheetOpen
         if sheetOpen { return }
         guard pathChanged else { return }
@@ -692,8 +695,8 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.glassEnabled = enabled
-            self.miniGlass.isHidden = !enabled
-            self.tabBar.isHidden = !enabled
+            self.miniGlass.isHidden = !enabled || self.playerSheetVisible
+            self.tabBar.isHidden = !enabled || self.playerSheetVisible || self.usesTabletNavigation
             // Re-derive title/bar state from the live web offset, so disabling
             // chrome cannot leave a stale compact title behind.
             self.applyScrollMaster(offsetY: self.webView?.scrollView.contentOffset.y ?? 0)
@@ -784,7 +787,7 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
         scrollProgress = progress
         // Web content is the real Home. The compact "Home" strip belongs only
         // to the web Home route while native glass chrome is enabled.
-        let showsTitle = glassEnabled && currentPath == "/"
+        let showsTitle = glassEnabled && !usesTabletNavigation && currentPath == "/"
         // progress == 0 => 0; hidden routes/overlays are also 0.
         let titleAlpha = showsTitle ? progress : 0
         compactTitleTopConstraint?.constant = 8 * titleAlpha
@@ -804,6 +807,11 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let tablet = usesTabletNavigation
+        tabBar.isHidden = tablet || playerSheetVisible || !glassEnabled
+        // The mini player is anchored eight points above the 64-point tab bar.
+        let offset: CGFloat = tablet ? 64 - max(8, view.safeAreaInsets.bottom - 4) : -10
+        if tabBarBottomConstraint?.constant != offset { tabBarBottomConstraint?.constant = offset }
         layoutActivePill()
     }
 
