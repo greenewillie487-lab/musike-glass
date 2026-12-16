@@ -239,3 +239,42 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.zidon-mixes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:10px;padding:12px 20px 0}
+.zidon-mixes button{display:flex;align-items:center;gap:14px;background:var(--surface-2);border-radius:18px;text-align:left;padding:10px 16px 10px 10px;transition:transform .18s ease-out}
+.zidon-mixes img{width:54px;height:54px;object-fit:cover;border-radius:12px;box-shadow:0 4px 12px #0002}
+.zidon-mixes strong,.zidon-mixes small{display:block}
+.zidon-mixes strong{font-size:15px;letter-spacing:-.02em}
+.zidon-mixes small,.zidon-sleep{color:var(--fg-2);font-size:13px}
+.zidon-mixes button span:last-child{margin-left:auto;color:var(--accent-text)}
+.zidon-sleep{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-weight:500}
+.zidon-sleep select{font:inherit;color:var(--fg);border-radius:20px;background:var(--surface-3);padding:0 12px;height:40px}
+.zidon-glow{opacity:.4;object-position:center 30%;filter:blur(55px) saturate(1.55)}
+.zidon-transport{padding:6px 16px 8px;border-top:1px solid var(--line);flex:none}
+@media(prefers-reduced-motion:no-preference){
+ .zidon-glow{animation:zidon-reveal .6s ease-out}
+ @keyframes zidon-reveal{from{opacity:.08}to{opacity:.4}}
+ .zidon-mixes button:active{transform:scale(.975)}
+}
+@media(min-width:768px) and (min-height:500px){
+ .zidon-shell{padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));font-family:-apple-system,BlinkMacSystemFont,sans-serif}
+ .zidon-shell>div.flex.min-h-0{gap:14px}
+ .zidon-shell main{border-radius:24px;scroll-padding-bottom:166px}
+ .zidon-shell .zidon-library,.zidon-shell .zidon-panel{margin-bottom:calc(148px + env(safe-area-inset-bottom))}
+ .zidon-library .island-core{overflow-y:auto;overscroll-behavior:contain}
+ .zidon-library .scroll-area{min-height:96px}
+ .zidon-library button,.zidon-drawer [role=tab],.zidon-panel [role=tab]{min-height:44px;min-width:44px}
+ .zidon-drawer.drawer-top{top:max(12px,env(safe-area-inset-top));bottom:calc(148px + env(safe-area-inset-bottom));right:max(12px,env(safe-area-inset-right));width:clamp(380px,47vw,500px);border-radius:26px}
+ .zidon-panel{width:clamp(360px,30vw,450px)}
+}
+@media(min-width:980px) and (max-width:1279px),(min-width:1320px){
+ .zidon-shell .zidon-library{width:clamp(204px,20vw,250px)}
+ .zidon-library nav a,.zidon-library .scroll-area a{justify-content:flex-start;padding-inline:12px}
+ .zidon-library nav a span.hidden,.zidon-library .scroll-area a .hidden,.zidon-library span.hidden{display:block;min-width:0}
+ .zidon-library .island-core>div:first-child>img{display:none}
+ .zidon-library a[aria-current=page]{background:var(--surface-3)}
+}
+
+.zidon-tools{display:flex;gap:6px 16px;flex-wrap:wrap;justify-content:space-between}
+.zidon-tools label{gap:6px;font-size:12px}
+.zidon-tools select{padding-inline:8px}

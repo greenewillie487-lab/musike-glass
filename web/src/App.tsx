@@ -114,6 +114,22 @@ export default function App() {
     if (saved) requestAnimationFrame(() => main.current?.scrollTo({ top: saved }));
   }, [location.pathname]);
 
+  // Keep the same player visible when rotating or changing Split View widths.
+  const isWide = useMediaQuery("(min-width: 1280px)");
+  const mode = isWide ? "column" : isMd ? "drawer" : "sheet";
+  const previous = useRef(mode);
+  useLayoutEffect(() => {
+    if (!iosNative || previous.current === mode) return;
+    const old = previous.current;
+    previous.current = mode;
+    const ui = useUi.getState();
+    const visible = hasTrack && (old === "column" ? ui.panelOpen : old === "drawer" ? ui.drawerOpen : location.hash === SHEET_HASH);
+    useUi.setState({panelOpen: visible && mode === "column", drawerOpen: visible && mode === "drawer",
+      panelTab: old === "sheet" ? "playing" : ui.panelTab});
+    if (mode === "sheet" && visible) navigate({ ...location, hash: SHEET_HASH });
+    if (mode !== "sheet" && location.hash === SHEET_HASH) navigate({ ...location, hash: "" }, { replace: true });
+  }, [mode, location, navigate, hasTrack]);
+
   const sheetOpen = !isMd && location.hash === SHEET_HASH;
   const closeSheet = () => {
     // Pop the history entry the sheet pushed, so Back and the close button behave the same.
@@ -123,7 +139,7 @@ export default function App() {
   };
 
   return (
-    <div className={cn("grain flex h-dvh flex-col bg-bg md:gap-2 md:p-2", desktop && "md:pt-0")}>
+    <div className={cn("grain flex h-dvh flex-col bg-bg md:gap-2 md:p-2", iosNative && "zidon-shell", desktop && "md:pt-0")}>
       {desktop && <TitleBar />}
       <div className="flex min-h-0 flex-1 md:gap-2">
         <Rail />
