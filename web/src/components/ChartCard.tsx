@@ -1,3 +1,6 @@
+import {applePage,type Shelves,type ShelfItem} from "../lib/charts";
+import {CaretLeftIcon,DotsThreeIcon,CaretDownIcon} from "@phosphor-icons/react";
+import {useUi,toast} from "../stores/ui";
 import {useEffect,useRef,useState} from "react";
 import {Link,useNavigate,useSearchParams} from "react-router";
 import {ArrowClockwiseIcon,CaretRightIcon,PlayIcon} from "@phosphor-icons/react";
@@ -14,7 +17,7 @@ function preferred(){
   try{const id=localStorage.getItem("zidon.country");if(id && Object.hasOwn(countries,id))return id}catch{/* default */}
   return "gh";
 }
-export function LiveCharts(){
+function Regional(){
   const [params,setParams]=useSearchParams();
   const selected=params.get("country")||preferred();
   const country=Object.hasOwn(countries,selected)?selected:"gh";
@@ -48,7 +51,7 @@ export function ChartCard(){
       Top 100 &middot; {countries[country]} <CaretRightIcon weight="bold"/>
     </Link>
     <Rankings key={country} country={country} kind="songs" compact/>
-    <Link className="mt-3 inline-flex rounded-full bg-white/15 px-4 py-2 text-sm font-semibold" to={"/library/charts?country="+country}>Explore Live Charts</Link>
+    <Link className="mt-3 inline-flex rounded-full bg-white/15 px-4 py-2 text-sm font-semibold" to="/library/charts">Explore Live Charts</Link>
   </section>;
 }
 function Rankings({country,kind,compact=false}:{country:string;kind:Kind;compact?:boolean}){
@@ -142,4 +145,133 @@ function Rankings({country,kind,compact=false}:{country:string;kind:Kind;compact
       </li>)}
     </ol>
   </>;
+}
+
+const sections=["Top Songs","City Charts","Daily Top 100","Top Playlists","Top Albums","Top Videos"];
+const hub="/library/charts";
+const rootPage="https://music.apple.com/us/new/top-charts";
+export function LiveCharts(){
+  const [params]=useSearchParams();
+  const url=params.get("playlist")||"";
+  if(params.has("country"))return <Regional/>;
+  const source=url.startsWith("https://music.apple.com/us/playlist/")?url:rootPage;
+  return <ChartBrowser key={source} source={source} section={params.get("section")||""} label={params.get("name")||""}/>;
+}
+function ChartBrowser({source,section,label}:{source:string;section:string;label:string}){
+  const playlist=source!==rootPage;
+  const detail=playlist?"Tracks":sections.includes(section)?section:"";
+  const navigate=useNavigate();
+  const [shelves,setShelves]=useState<Shelves>({});
+  const [genre,setGenre]=useState("");
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState(false);
+  const [retry,reload]=useState(0);
+  const [busy,setBusy]=useState("");
+  const [collapsed,collapse]=useState(false);
+  const header=useRef<HTMLElement>(null);
+  const token=useRef(0);
+  useEffect(()=>{
+    const main=header.current?.closest("main");
+    const update=()=>collapse((main?.scrollTop??0)>48);
+    update();main?.addEventListener("scroll",update);
+    return ()=>{main?.removeEventListener("scroll",update);token.current++};
+  },[detail]);
+  useEffect(()=>{
+    let alive=true;
+    let running=false;
+    async function load(force=true){
+      if(document.hidden||running)return;
+      running=true;setLoading(true);
+      if(!playlist){
+        for(const kind of ["songs","albums"] as const){
+          void ranking("us",kind,force).then(result=>{
+            if(result && alive)setShelves(old=>({...old,[kind==="songs"?"Top Songs":"Top Albums"]:result.items.map(t=>({...t,url:"",explicit:false}))}));
+          });
+        }
+      }
+      const result=await applePage(source,force).catch(()=>null);
+      running=false;
+      if(!alive)return;
+      if(result)setShelves(old=>({...result,...(old["Top Songs"]?{"Top Songs":old["Top Songs"]}:{}),...(old["Top Albums"]?{"Top Albums":old["Top Albums"]}:{})}));
+      setLoading(false);setError(!result);
+    }
+    const refresh=()=>void load();
+    void load(retry>0);
+    const interval=window.setInterval(refresh,900000);
+    document.addEventListener("visibilitychange",refresh);window.addEventListener("online",refresh);
+    return ()=>{alive=false;window.clearInterval(interval);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("online",refresh)};
+  },[source,retry,playlist]);
+  const genres=Array.from(new Set(["Top Songs","Top Albums"].flatMap(k=>(shelves[k]??[]).flatMap(t=>(t as ChartItem).genres?.map(g=>g.name)??[])))).filter(g=>g!=="Music").sort();
+  async function select(t:ShelfItem,k:string,menu?:{x:number;y:number}){
+    if(["City Charts","Daily Top 100","Top Playlists"].includes(k)){
+      if(t.url.startsWith("https://music.apple.com/us/playlist/")){
+        navigate(hub+"?"+new URLSearchParams({playlist:t.url,name:t.name}));return;
+      }
+      toast("This playlist is unavailable","error");return;
+    }
+    const seq=++token.current;
+    setBusy(t.name);
+    const query=t.name+" "+t.artistName;
+    const norm=(v:string)=>v.toLowerCase().split("(")[0].replace(/[^\p{L}\p{N}]/gu,"");
+    const match=(title:string,artist:string)=>norm(t.name)===norm(title)&&!!norm(artist)&&(norm(t.artistName).includes(norm(artist))||norm(artist).includes(norm(t.artistName)));
+    try{
+      if(k==="Top Albums"){
+        const a=(await api.searchAlbums(query)).find(v=>match(v.title,v.artist));
+        if(seq!==token.current)return;
+        if(a){navigate(paths.album(a.id));return}
+      }else{
+        const songs=await api.search(query,k==="Top Videos"?"video":"song");
+        if(seq!==token.current)return;
+        const track=songs.find(v=>match(v.title,v.artist));
+        if(track){
+          if(menu)useUi.getState().openMenu({track,...menu});
+          else usePlayer.getState().playTrack(track);
+          return;
+        }
+      }
+    }catch{/* Open search when the streaming provider has no exact match. */}
+    finally{if(seq===token.current)setBusy("")}
+    if(seq===token.current)navigate(paths.search+"?q="+encodeURIComponent(query)+(k==="Top Albums"?"&type=albums":""));
+  }
+  const title=playlist?label:detail||"Charts";
+  return <div className="zc">
+    <header ref={header}>
+      <button type="button" aria-label="Back" onClick={()=>window.history.state?.idx?navigate(-1):navigate(paths.new)}><CaretLeftIcon size={21} weight="bold"/></button>
+      <strong>{detail||collapsed?title:""}</strong>
+      {!detail && <label><select aria-label="Chart genre" value={genre} onChange={e=>setGenre(e.target.value)}>
+        <option value="">All Genres</option>{genres.map(g=><option key={g}>{g}</option>)}
+      </select><CaretDownIcon size={17} weight="bold"/></label>}
+    </header>
+    {!detail && <h1>Charts</h1>}
+    {error && <div className="flex items-center justify-between gap-3 py-4 text-sm text-fg-2">Some charts could not refresh.<button type="button" onClick={()=>reload(n=>n+1)} className="font-semibold text-accent-text">Retry</button></div>}
+    {loading && !Object.keys(shelves).length && <div aria-label="Loading charts" className="grid gap-4 py-4">{[1,2,3].map(n=><span key={n} className="skeleton h-12 rounded-lg"/>)}<span className="skeleton mt-6 h-44 rounded-xl"/></div>}
+    {(detail?[detail]:sections).map(k=>{
+      const song=k==="Top Songs"||k==="Tracks";
+      const numbered=k==="Top Playlists"||k==="Top Albums"||k==="Top Videos";
+      const items=(shelves[k]??[]).map((t,i)=>({t,rank:i+1})).filter(({t})=>!genre||playlist||(t as ChartItem).genres?.some(g=>g.name===genre));
+      if(!items.length)return null;
+      return <section key={k}>
+        {!detail && <h2><Link to={hub+"?section="+encodeURIComponent(k)}>{k}<CaretRightIcon size={16} weight="bold"/></Link></h2>}
+        <div className={(detail?"zc-grid":"zc-rail")+(song?" zc-songs":"")+(k==="Top Videos"?" zc-videos":"")}>
+          {items.slice(0,detail?100:song?15:10).map(({t,rank})=>song?
+            <div key={rank} className="zc-track">
+              <button type="button" onClick={()=>void select(t,k)}>
+                <Artwork src={t.artworkUrl100} className="size-10 shrink-0 rounded-[6px]"/>
+                <b>{rank}</b>
+                <span><strong>{t.name}</strong><small>{t.artistName}</small></span>
+              </button>
+              <button type="button" aria-label={"More actions for "+t.name} onClick={e=>void select(t,k,{x:e.clientX,y:e.clientY})}>
+                {busy===t.name?"...":<DotsThreeIcon size={19} weight="bold"/>}
+              </button>
+            </div>:
+            <button key={rank} type="button" className="zc-tile" onClick={()=>void select(t,k)}>
+              <Artwork src={t.artworkUrl100} className="zc-art"/>
+              {numbered && <b>{rank}</b>}<strong>{t.name}</strong><small>{t.artistName}</small>
+            </button>)}
+        </div>
+      </section>;
+    })}
+    {!playlist && <Link to={hub+"?country="+preferred()} className="flex min-h-12 items-center gap-1 text-lg font-semibold text-accent-text">Regional rankings <CaretRightIcon weight="bold"/></Link>}
+    <button type="button" className="flex items-center gap-2 py-4 text-sm text-fg-2" disabled={loading} onClick={()=>reload(n=>n+1)}><ArrowClockwiseIcon size={16}/> {loading?"Checking Apple Music...":"Refresh charts"}</button>
+  </div>;
 }
