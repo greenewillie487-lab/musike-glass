@@ -1,3 +1,4 @@
+import { ArtistLinks } from "../components/ArtistLinks";
 import { ArrowRightIcon, MusicNotesIcon, PauseIcon, PlayIcon, PlaylistIcon, ShuffleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
@@ -65,13 +66,7 @@ export default function Album() {
             {album?.kind && <span className="text-xs font-medium text-fg-2">{album.kind}</span>}
             <h1 className="max-w-full text-[28px] leading-[1.1] font-bold tracking-tight break-words md:text-5xl">{title}</h1>
             {album?.artist &&
-              (album.artistId ? (
-                <Link to={paths.artist(album.artistId)} state={{ name: album.artist }} className="font-medium hover:underline">
-                  {album.artist}
-                </Link>
-              ) : (
-                <span className="font-medium">{album.artist}</span>
-              ))}
+              <ArtistLinks name={album.artist} id={album.artistId}/>}
             {album?.info && <p className="font-mono text-[13px] text-fg-2">{album.info}</p>}
           </div>
         </div>

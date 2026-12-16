@@ -1,3 +1,4 @@
+import { ArtistMatches } from "../components/ArtistLinks";
 import {
   ArrowRightIcon,
   ArrowUpLeftIcon,
@@ -113,7 +114,7 @@ export default function Search() {
     if (linkId || text.trim() === q) return;
     const timer = setTimeout(() => setQuery(text), 380);
     return () => clearTimeout(timer);
-  }, [text]);
+  }, [text, kind]);
 
   useEffect(() => {
     if (!q) {
@@ -178,7 +179,7 @@ export default function Search() {
   }, [linkId]);
 
   useEffect(() => {
-    if (isMd && !q) input.current?.focus();
+    if (isMd && !q && !window.matchMedia("(pointer: coarse)").matches) input.current?.focus();
   }, []);
 
   return (
@@ -291,10 +292,15 @@ export default function Search() {
           </div>
         )}
 
+        {!linkId && q && <div className="z-kinds">{(["song","album","video"] as const).map(k=>
+          <button type="button" key={k} aria-pressed={kind===k} onClick={()=>setQuery(q,k)}>{k==="song"?"Songs":k==="album"?"Albums":"Videos"}</button>)}
+          <Link to={"/search/performer?name="+encodeURIComponent(q)}>Artists</Link>
+        </div>}
         {!linkId && genresOpen && <GenrePanel id="genre-panel" />}
       </div>
 
       <div className="mt-4 px-2 md:px-3">
+        {!linkId && q && kind==="song" && <ArtistMatches key={q} name={q}/>}
         {linkId && (
           <div className="px-2 md:px-3">
             {linkTrack === "loading" && <TrackListSkeleton rows={1} />}
@@ -393,13 +399,8 @@ export default function Search() {
                   ))}
                 </div>
               </div>
-            ) : (
-              <EmptyState
-                icon={<MagnifyingGlassIcon size={28} />}
-                title={t.search.idleTitle}
-                body={t.search.idleBody}
-              />
-            )}
+            ) : null}
+            {!genresOpen && <div className="z-browse"><GenrePanel id="browse-categories"/></div>}
           </div>
         )}
       </div>

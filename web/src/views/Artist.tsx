@@ -1,3 +1,4 @@
+import { ArtistCards } from "../components/ArtistLinks";
 import {
   CaretRightIcon,
   DotsThreeIcon,
@@ -263,6 +264,7 @@ export default function Artist() {
       {/* Below the hits: the rest of the real catalog stays reachable. */}
       {page.status === "ok" && page.data.albums.length > 0 && <AlbumRow title={t.artist.albums} albums={page.data.albums} />}
       {page.status === "ok" && page.data.singles.length > 0 && <AlbumRow title={t.artist.singles} albums={page.data.singles} />}
+      {page.status==="ok" && page.data.related && <ArtistCards items={page.data.related} title="Related Artists"/>}
     </div>
   );
 }
