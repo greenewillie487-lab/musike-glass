@@ -1,4 +1,113 @@
 workflows:
+  zidon-verify:
+    name: Zidon 1.7 IPA and iPhone + iPad checks
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      xcode: edge
+      node: v24.11.1
+      vars:
+        XCODE_PROJECT: mobile/ios/App/App.xcodeproj
+        XCODE_SCHEME: App
+    scripts:
+      - name: Check playback state and set Zidon version
+        script: |
+          set -eu
+          node zidon-check.cjs
+          PLIST=mobile/ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Zidon" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.7.0" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 10700" "$PLIST"
+      - name: Install JS dependencies
+        script: npx -y pnpm@10.15.0 install --frozen-lockfile
+      - name: Build web app from source and sync into native bundle
+        script: |
+          set -e
+          npx -y pnpm@10.15.0 --filter web build --mode native
+          test -d "$CM_BUILD_DIR/web/dist-native"
+          rm -rf "$CM_BUILD_DIR/mobile/ios/App/App/public"
+          mkdir -p "$CM_BUILD_DIR/mobile/ios/App/App/public"
+          rsync -a --delete "$CM_BUILD_DIR/web/dist-native/" "$CM_BUILD_DIR/mobile/ios/App/App/public/"
+          test ! -d "$CM_BUILD_DIR/mobile/ios/App/App/public/public"
+          echo "synced web files: $(find "$CM_BUILD_DIR/mobile/ios/App/App/public" -type f | wc -l)"
+      - name: Stage Capacitor plugin sources
+        script: |
+          mkdir -p "$CM_BUILD_DIR/ios-plugins"
+          for p in app filesystem keyboard share; do
+            SRC=$(find "$CM_BUILD_DIR/node_modules/.pnpm" -maxdepth 6 -type d -path "*@capacitor+$p@*/node_modules/@capacitor/$p" | head -1)
+            test -n "$SRC"
+            DST="$CM_BUILD_DIR/ios-plugins/Capacitor$(echo "$p" | tr '[:lower:]' '[:upper:]' | cut -c1)$(echo "$p" | cut -c2-)"
+            cp -R "$SRC" "$DST"
+          done
+      - name: Build unsigned app with Xcode 27 SDK
+        script: |
+          xcodebuild \
+            -project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/.derived" \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package IPA
+        script: |
+          set -eu
+          APP=$(find "$CM_BUILD_DIR/.derived/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP"
+          cp "$CM_BUILD_DIR/mobile/ios/App/App/bundle-icons/AppIcon60x60@2x.png" "$APP/"
+          cp "$CM_BUILD_DIR/mobile/ios/App/App/bundle-icons/AppIcon76x76@2x~ipad.png" "$APP/"
+          mkdir -p "$CM_BUILD_DIR/Payload"
+          cp -R "$APP" "$CM_BUILD_DIR/Payload/"
+          cd "$CM_BUILD_DIR"
+          zip -qr Zidon-1.7.0.ipa Payload
+      - name: Build for iOS 27 simulator
+        script: |
+          xcodebuild \
+            -project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$CM_BUILD_DIR/.derived-sim" \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Verify the IPA and launch on both device families
+        script: |
+          set -eu
+          unzip -tq Zidon-1.7.0.ipa
+          test -s Payload/App.app/public/index.html
+          test "$(plutil -extract CFBundleDisplayName raw Payload/App.app/Info.plist)" = Zidon
+          APP="$CM_BUILD_DIR/.derived-sim/Build/Products/Release-iphonesimulator/App.app"
+          test -d "$APP"
+          mkdir -p previews
+          for FAMILY in iPhone iPad; do
+            UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(devices,reverse=True) if "iOS" in runtime for d in devices[runtime] if d["name"].startswith(sys.argv[1])))' "$FAMILY")
+            echo "Launching $FAMILY $UDID"
+            xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" "$APP"
+            for screen in home library search; do
+              route="/$screen"
+              if [ "$screen" = home ]; then route=/; fi
+              xcrun simctl ui "$UDID" appearance dark
+              if [ "$screen" = search ]; then xcrun simctl ui "$UDID" appearance light; fi
+              xcrun simctl launch --terminate-running-process "$UDID" app.musike.ios "-previewRoute=$route" -previewSeedHistory
+              sleep 23
+              xcrun simctl spawn "$UDID" launchctl list | grep -F app.musike.ios | awk '$1 ~ /^[0-9]+$/ {found=1} END {exit !found}'
+              xcrun simctl io "$UDID" screenshot "previews/$FAMILY-$screen.png"
+              test -s "previews/$FAMILY-$screen.png"
+            done
+            xcrun simctl shutdown "$UDID"
+          done
+    artifacts:
+      - $CM_BUILD_DIR/Zidon-1.7.0.ipa
+      - $CM_BUILD_DIR/previews/*.png
+      - /tmp/xcodebuild_logs/*.log
+
   ios-native-glass:
     name: Musike iOS 27 Liquid Glass (clean original)
     max_build_duration: 120
