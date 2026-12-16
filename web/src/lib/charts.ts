@@ -209,18 +209,36 @@ export function chartTrack(item: ChartItem, i: number): Track {
   };
 }
 
-/** Resolves a chart entry to a real, playable track through the app's own search. */
+/** Keep the requested version and reject unrelated covers with a similar name. */
+export function chartMatch(item: Pick<ChartItem,"name"|"artistName">, title:string, artist:string) {
+  const normalize = (s:string) => s.normalize("NFKD").toLowerCase()
+    .replace(/\p{M}/gu,"").replace(/\s+[(\[]?(?:feat\.?|ft\.?)\s+.*$/i,"")
+    .replace(/[^\p{L}\p{N}]/gu,"");
+  const name = normalize(item.name);
+  if (!name || name !== normalize(title)) return false;
+  const lead = (s:string) => normalize(s.split(/, | & | x /i)[0]);
+  return !!lead(artist) && lead(artist) === lead(item.artistName);
+}
+
+let chartRequest = 0;
 export async function playChartSong(item: ChartItem): Promise<boolean> {
+  const ticket = ++chartRequest;
+  const {queue,index} = usePlayer.getState();
+  const page = window.location.href;
+  const current = () => ticket === chartRequest && window.location.href === page &&
+    queue === usePlayer.getState().queue && index === usePlayer.getState().index;
   try {
-    const found = await api.search(`${item.name} ${item.artistName}`.trim(), "song");
-    if (found.length > 0) {
-      usePlayer.getState().playList(found, 0);
+    const found = await api.search((item.name+" "+item.artistName).trim(), "song");
+    if (!current()) return true;
+    const track = found.find(t => chartMatch(item,t.title,t.artist));
+    if (track) {
+      usePlayer.getState().playTrack(track);
       return true;
     }
   } catch {
-    /* the caller falls back to the search page */
+    // The active request falls back to the search page.
   }
-  return false;
+  return !current();
 }
 
 export type ChartsState = { status: "loading" } | { status: "ok"; data: Charts | null };
