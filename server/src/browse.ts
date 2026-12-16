@@ -41,6 +41,7 @@ export interface AlbumCard {
 }
 
 export interface ArtistPage {
+  related?: GenreArtist[];
   id: string;
   name: string;
   description: string;
@@ -319,6 +320,28 @@ async function allAlbums(shelf: any, lang: Lang): Promise<AlbumCard[]> {
   }
 }
 
+function artistCards(items: any[]): GenreArtist[] {
+  const found = new Map<string,GenreArtist>();
+  for (const item of items) {
+    const id = [item?.id,item?.channel_id,item?.endpoint?.payload?.browseId,item?.navigation_endpoint?.payload?.browseId]
+      .find(value => typeof value === "string" && ARTIST_ID.test(value));
+    const name = text(item?.name) || text(item?.title);
+    if (id && name && !found.has(id)) found.set(id,{id,name,...imagesOf(item),hits:[]});
+  }
+  return [...found.values()];
+}
+
+export async function searchArtists(query: string, lang: Lang): Promise<GenreArtist[]> {
+  const page: any = await withClient(yt => yt.music.search(query,{type:"artist"}),lang);
+  const shelves = Array.isArray(page.contents) ? page.contents : [];
+  const cards = artistCards([...shelves,...shelves.flatMap(itemsOf),...itemsOf(page.artists),
+    ...(page.contents_memo?.get("MusicResponsiveListItem") ?? [])]).slice(0,12);
+  if (cards.length) return cards;
+  const songs: any = await withClient(yt => yt.music.search(query,{type:"song"}),lang);
+  const items = (Array.isArray(songs.contents) ? songs.contents : []).flatMap(itemsOf);
+  return rankArtists([{items,weight:1,hits:true}],new Set()).slice(0,12);
+}
+
 const artistPage = cached(30 * MINUTE, async (key): Promise<ArtistPage> => {
   const { lang, id } = parseKey(key);
   const page = await withClient((yt) => yt.music.getArtist(id), lang).catch(() => {
@@ -343,6 +366,7 @@ const artistPage = cached(30 * MINUTE, async (key): Promise<ArtistPage> => {
   return {
     id,
     name,
+    related: artistCards(page.sections.flatMap(itemsOf)).filter(a=>a.id!==id).slice(0,12),
     description: text(header?.description),
     banner: typeof banner === "string" && banner.startsWith("https://") ? banner : "",
     tracks,
