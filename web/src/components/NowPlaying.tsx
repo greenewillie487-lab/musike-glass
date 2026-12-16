@@ -114,6 +114,39 @@ function TrackHeading({
   );
 }
 
+function SleepTimer() {
+  const [until, setUntil] = useState(() => Number(localStorage.getItem("zidon.sleep")) || 0);
+  useEffect(() => {
+    const refresh = () => setUntil(Number(localStorage.getItem("zidon.sleep")) || 0);
+    window.addEventListener("zidon-timer", refresh);
+    return () => window.removeEventListener("zidon-timer", refresh);
+  }, []);
+  return <div className="zidon-tools"><label className="zidon-sleep">Sleep timer
+    <select aria-label="Sleep timer" value={until > Date.now() ? "active" : "off"} onChange={event => {
+      const minutes = Number(event.currentTarget.value) || 0;
+      const deadline = minutes ? Date.now() + minutes*60000 : 0;
+      localStorage.setItem("zidon.sleep", String(deadline));
+      window.dispatchEvent(new Event("zidon-timer"));
+    }}>
+      {until > Date.now() && <option value="active" disabled>Until {new Date(until).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}</option>}
+      <option value="off">Off</option>
+      {[5, 10, 15, 30, 45, 60, 90].map(m => <option key={m} value={m}>{m} min</option>)}
+    </select>
+  </label>
+    <label className="zidon-sleep">Crossfade
+      <select aria-label="Crossfade" defaultValue={localStorage.getItem("zidon.fade") || "0"} onChange={event=>localStorage.setItem("zidon.fade",event.target.value)}>
+        <option value="0">Off</option>
+        {[2,4,6,8].map(seconds=><option key={seconds} value={seconds}>{seconds} s</option>)}
+      </select>
+    </label>
+  </div>;
+}
+function TabletTransport() {
+  const track = usePlayer(selectCurrent);
+  if (!track) return null;
+  return <div className="zidon-transport"><Scrubber touch /><Transport /><SleepTimer /></div>;
+}
+
 function PanelBody({ tab, slot }: { tab: PanelTab; slot: number }) {
   const track = usePlayer(selectCurrent);
   const startRadio = usePlayer((s) => s.startRadio);
@@ -197,7 +230,7 @@ export function SidePanel() {
   const togglePanel = useUi((s) => s.togglePanel);
   const t = useT();
   return (
-    <aside className="island hidden w-[360px] shrink-0 xl:flex" aria-label={t.nowPlaying.panel}>
+    <aside className="zidon-panel island hidden w-[360px] shrink-0 xl:flex" aria-label={t.nowPlaying.panel}>
       <div className="island-core flex w-full flex-col overflow-hidden">
         <div className="flex h-16 items-center justify-between px-3">
           <PanelTabs tab={tab} onTab={openPanel} />
@@ -208,6 +241,7 @@ export function SidePanel() {
         <div className={cn("min-h-0 flex-1", tab === "lyrics" ? "overflow-hidden" : "scroll-area overflow-y-auto px-2")}>
           <PanelBody tab={tab} slot={SLOT.panel} />
         </div>
+          <TabletTransport />
       </div>
     </aside>
   );
@@ -241,7 +275,7 @@ export function PanelDrawer() {
             animate={{ x: 0, opacity: 1 }}
             exit={reduce ? { opacity: 0 } : { x: "105%" }}
             transition={{ type: "spring", stiffness: 380, damping: 38 }}
-            className="island drawer-top absolute right-2 bottom-2 flex w-[380px] max-w-[calc(100vw-16px)]"
+            className="zidon-drawer island drawer-top absolute right-2 bottom-2 flex w-[380px] max-w-[calc(100vw-16px)]"
           >
             <div className="island-core flex w-full flex-col overflow-hidden">
               <div className="flex h-16 items-center justify-between px-3">
@@ -253,6 +287,7 @@ export function PanelDrawer() {
               <div className={cn("min-h-0 flex-1", tab === "lyrics" ? "overflow-hidden" : "scroll-area overflow-y-auto px-2")}>
                 <PanelBody tab={tab} slot={SLOT.panel} />
               </div>
+          <TabletTransport />
             </div>
           </motion.aside>
         </div>
@@ -333,7 +368,7 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
             src={track.thumb}
             alt=""
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-1/2 w-full scale-125 object-cover opacity-25 blur-3xl"
+            key={track.id} className="zidon-glow pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-3xl"
           />
           <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-transparent via-bg/70 to-bg" />
           </>}
@@ -393,6 +428,7 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
                 <div className="scroll-area flex min-h-0 flex-1 flex-col justify-between gap-2 landscape:max-h-full landscape:justify-start landscape:gap-[3px] landscape:overflow-y-auto landscape:rounded-[20px] landscape:bg-fg/5 landscape:p-2 landscape:ring-1 landscape:ring-fg/10">
                   <TrackHeading track={track} large={!landscape} chrome />
                   <QuickActions />
+                  <SleepTimer />
                   <div className="landscape:-my-1"><ModeSwitch className="justify-center" /></div>
                   <div className="flex flex-col gap-1.5 landscape:gap-1">
                     <Scrubber touch />
