@@ -104,11 +104,25 @@ private final class LiveFeedHandler: NSObject, WKScriptMessageHandler {
               let id = body["id"] as? String,
               let urlString = body["url"] as? String,
               let url = URL(string: urlString),
-              url.host == "rss.marketingtools.apple.com" else { return }
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let self, let data,
-                  let json = String(data: data, encoding: .utf8) else { return }
-            DispatchQueue.main.async { self.controller?.deliverLiveFeed(id: id, json: json) }
+              url.scheme == "https", message.frameInfo.isMainFrame,
+              url.host == "rss.marketingtools.apple.com" ||
+              (url.host == "music.apple.com" && (url.path == "/us/new/top-charts" || url.path.hasPrefix("/us/playlist/")))
+        else { return }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        request.setValue("en-US", forHTTPHeaderField: "Accept-Language")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            var result = "{}"
+            if let data, data.count < 12000000, let http = response as? HTTPURLResponse,
+               http.statusCode == 200, http.url?.host == url.host,
+               let text = String(data: data, encoding: .utf8) {
+                if url.host == "rss.marketingtools.apple.com" { result = text }
+                else if let start = text.range(of: #"id="serialized-server-data">"#),
+                        let end = text[start.upperBound...].range(of: "</script>") {
+                    result = String(text[start.upperBound..<end.lowerBound])
+                }
+            }
+            let json = result
+            DispatchQueue.main.async { self?.controller?.deliverLiveFeed(id: id, json: json) }
         }.resume()
     }
 }
