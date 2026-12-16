@@ -196,6 +196,32 @@ export default function Library() {
   return (
     <div className="pt-[env(safe-area-inset-top)] pb-8">
       <Header />
+      {tracks.length > 0 && (
+        <section className="pt-7" aria-label="Smart playlists">
+          <SectionTitle title="Smart playlists" />
+          <div className="zidon-mixes">
+            {[
+              { title: "Back in rotation", songs: favorites.filter(song => !history.slice(0, 20).some(item => item.id === song.id)) },
+              { title: "On the short side", songs: tracks.filter(song => song.duration > 0 && song.duration < 180) },
+              { title: "Long plays", songs: tracks.filter(song => song.duration >= 300) },
+              { title: "Recent favorites", songs: history.filter(song => favorites.some(item => item.id === song.id)) },
+              { title: "Library shuffle", songs: tracks },
+            ].filter(mix => mix.songs.length).map(({title, songs}) => (
+              <button key={title} type="button" onClick={() => {
+                const list = songs.slice();
+                if (title === "Library shuffle") for (let i=list.length-1;i>0;i--) {
+                  const j=Math.floor(Math.random()*(i+1)); [list[i], list[j]]=[list[j],list[i]];
+                }
+                playList(list, 0);
+              }}>
+                <img alt="" loading="lazy" src={songs[0].thumb} />
+                <span><strong>{title}</strong><small>{songs.length} {songs.length === 1 ? "song" : "songs"}</small></span>
+                <span aria-hidden="true">▶</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {pinned.length > 0 && (
         <ul className={`${tileClass} pt-3`}>
