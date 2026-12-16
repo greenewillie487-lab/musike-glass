@@ -1,7 +1,7 @@
 /**
  * Apple Music-style live charts for Home and New: Apple's public RSS charts, fetched through the
  * app's `musikeLive` bridge (the RSS host sends no CORS headers, so only native code can read it),
- * cached briefly in localStorage, with the baked Ghana fallback for when the network is unreachable.
+ * cached briefly in localStorage by storefront and category.
  */
 import { useEffect, useState } from "react";
 import { api } from "./api";
@@ -9,6 +9,8 @@ import { usePlayer } from "../player/player";
 import type { Track } from "./types";
 
 export interface ChartItem {
+  id?:string;
+  genres?:{name:string}[];
   name: string;
   artistName: string;
   artworkUrl100: string;
@@ -28,11 +30,11 @@ export interface Charts {
 
 type Feed = "topSongs" | "ghanaSongs" | "nigeriaSongs" | "topAlbums" | "ghanaAlbums" | "nigeriaAlbums";
 
-const CACHE_KEY = "musike:charts:v3";
-const TTL = 3 * 60 * 60 * 1000;
-const TIMEOUT = 10000;
+const CACHE_KEY = "musike:charts:v4";
+const TTL = 15 * 60 * 1000;
+const TIMEOUT = 18000;
 /** How often an open app re-checks: a fresh cache answers without any network. */
-const RECHECK = 30 * 60 * 1000;
+const RECHECK = 15 * 60 * 1000;
 /** How far back "new" reaches, and the most one fresh list keeps. */
 const FRESH_DAYS = 30;
 const FRESH_LIMIT = 30;
@@ -67,7 +69,8 @@ function wire() {
   };
 }
 
-function fetchFeed(url: string): Promise<ChartItem[] | null> {
+interface Snapshot {items:ChartItem[];updated:string;checked:number;previous:Record<string,number>}
+function fetchFeed(url: string): Promise<Snapshot | null> {
   if (!live) return Promise.resolve(null);
   wire();
   const id = `chart-${Math.random().toString(36).slice(2)}`;
@@ -79,8 +82,12 @@ function fetchFeed(url: string): Promise<ChartItem[] | null> {
     pending.set(id, (json) => {
       clearTimeout(timer);
       try {
-        const data = JSON.parse(json) as { feed?: { results?: ChartItem[] } };
-        resolve(data.feed?.results ?? null);
+        const data = JSON.parse(json) as { feed?: { results?: ChartItem[];updated?:string;country?:string } };
+        const results=data.feed?.results;
+        if(!results?.length || !results.every(t=>t.id && typeof t.name==="string" && typeof t.artistName==="string" && typeof t.artworkUrl100==="string") ||
+          (data.feed?.country && !url.includes("/"+data.feed.country+"/"))){resolve(null);return}
+        resolve({items:results.slice(0,100).map(({id,name,artistName,artworkUrl100,releaseDate,genres})=>({id,name,artistName,artworkUrl100,releaseDate,genres:genres?.map(g=>({name:g.name}))})),updated:data.feed?.updated??"",checked:Date.now(),previous:{}});
+
       } catch {
         resolve(null);
       }
@@ -89,16 +96,38 @@ function fetchFeed(url: string): Promise<ChartItem[] | null> {
   });
 }
 
-/** The baked Ghana chart: what Home showed before the live feed existed. */
-async function ghanaFallback(): Promise<ChartItem[] | null> {
-  try {
-    const res = await fetch("chart-fallback.json");
-    if (!res.ok) return null;
-    const data = (await res.json()) as { results?: ChartItem[] };
-    return data.results ?? null;
-  } catch {
-    return null;
-  }
+const inFlight=new Map<string,Promise<Snapshot|null>>();
+export type Ranking=Snapshot;
+export function cachedRanking(country:string,kind:string):Ranking|null{
+  try{
+    const value=JSON.parse(localStorage.getItem("zidon.ranks."+country+kind)??"null");
+    return value?.items?.length?value:null;
+  }catch{return null}
+}
+export function ranking(country:string,kind:"songs"|"albums",force=false){
+  const key="zidon.ranks."+country+kind;
+  const old=cachedRanking(country,kind);
+  const current=inFlight.get(key);
+  if(current)return current;
+  if(!force && old && Date.now()-old.checked<900000)return Promise.resolve(old);
+  const request=fetchFeed(chart(country,kind)).then(result=>{
+    if(!result)return null;
+    if(old){
+      const changed=old.items.length!==result.items.length || result.items.some((t,i)=>t.id!==old.items[i]?.id);
+      result.previous=changed?Object.fromEntries(old.items.map((t,i)=>[t.id!,i+1])):old.previous;
+    }
+    try{
+      const keys=Object.keys(localStorage).filter(k=>k.startsWith("zidon.ranks.") && k!==key);
+      if(keys.length>=8){
+        const time=(k:string)=>JSON.parse(localStorage.getItem(k)??"{}").checked??0;
+        localStorage.removeItem(keys.sort((a,b)=>time(a)-time(b))[0]);
+      }
+      localStorage.setItem(key,JSON.stringify(result));
+    }catch{/* Show the live result even without storage. */}
+    return result;
+  }).finally(()=>inFlight.delete(key));
+  inFlight.set(key,request);
+  return request;
 }
 
 /** Whole days since a YYYY-MM-DD release date; negative when it is dated ahead (a pre-order). */
@@ -140,10 +169,10 @@ export async function loadCharts(): Promise<Charts | null> {
     /* an unreadable cache is just refetched */
   }
   const once = (key: Feed): Promise<ChartItem[] | null> =>
-    fetchFeed(FEEDS[key]).then((r) => r ?? fetchFeed(FEEDS[key]));
+    ranking(FEEDS[key].split("/")[5],key.endsWith("Albums")?"albums":"songs").then(r=>r?.items??null);
   const [topSongs, ghanaSongs, nigeriaSongs, topAlbums, ghanaAlbums, nigeriaAlbums] = await Promise.all([
     once("topSongs"),
-    once("ghanaSongs").then((r) => r ?? ghanaFallback()),
+    once("ghanaSongs"),
     once("nigeriaSongs"),
     once("topAlbums"),
     once("ghanaAlbums"),
@@ -198,7 +227,7 @@ export type ChartsState = { status: "loading" } | { status: "ok"; data: Charts |
 
 /**
  * The charts as the pages read them: loaded once, then re-checked whenever the app comes back and
- * every half hour while it is open, so a release that charts after this build shows up without an
+ * every fifteen minutes while it is open, so a release that charts after this build shows up without an
  * app update. The pages themselves are memoised, which is why this is not `useRemote`.
  */
 export function useCharts(): ChartsState {
