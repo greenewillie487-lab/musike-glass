@@ -1,3 +1,7 @@
+import {byOrder,usePersonal,refreshArtists} from "../stores/personal";
+import {AlbumRow} from "../components/AlbumTiles";
+import {artistPath} from "../components/ArtistLinks";
+import {useEffect} from "react";
 import {
   CaretRightIcon,
   DatabaseIcon,
@@ -35,6 +39,7 @@ interface LibraryArtist {
 }
 
 interface LibraryAlbum {
+  id?:string;
   name: string;
   artist: string;
   art: string;
@@ -150,7 +155,7 @@ function PlaylistTile({ to, name, kind, tracks }: { to: string; name: string; ki
 
 function ArtistTile({ artist, className = "" }: { artist: LibraryArtist; className?: string }) {
   return (
-    <Link to={searchTo(artist.name)} className={`group block min-w-0 ${className}`}>
+    <Link to={artistPath(artist.name)} className={`group block min-w-0 ${className}`}>
       <Artwork
         src={artist.art}
         fallback={artist.thumb}
@@ -170,18 +175,31 @@ export default function Library() {
   const history = lib.history ?? [];
   const playList = usePlayer((s) => s.playList);
 
-  const tracks = useMemo(() => collectTracks([favorites, ...playlists.map((p) => p.tracks), history]), [favorites, playlists, history]);
+  const personal=usePersonal();
+  const [showAll,setShowAll]=useState(false);
+  const [refreshing,setRefreshing]=useState(false);
+  useEffect(()=>{void refreshArtists()},[]);
+  const tracks = useMemo(()=>byOrder(collectTracks([personal.songs,...personal.albums.map(a=>a.tracks),favorites,...playlists.map(p=>p.tracks),personal.downloads]),personal.added),[personal, favorites,playlists]);
   const artists = useMemo(() => collectArtists(tracks), [tracks]);
-  const albums = useMemo(() => collectAlbums(tracks), [tracks]);
-  const recentlyAdded = useMemo(() => collectTracks([favorites, history]).slice(0, 12), [favorites, history]);
+  const albums = useMemo<LibraryAlbum[]>(() => [
+    ...personal.albums.map(a=>({...a,name:a.title})),
+    ...collectAlbums(tracks).filter(a=>!personal.albums.some(b=>a.name===b.title&&a.artist===b.artist))
+  ], [tracks,personal.albums]);
+  const recentlyAdded=tracks.slice(0,12);
+  const ranked=personal.plays.slice(0,100).map(p=>p.track);
+  const releases=Array.from(new Map(personal.following.flatMap(a=>a.releases).map(r=>[r.id,r])).values())
+    .sort((a,b)=>(parseInt(b.year)||0)-(parseInt(a.year)||0));
 
-  const pinned = [
-    ...playlists.slice(0, 6).map((p) => ({
-      key: p.id,
-      node: <PlaylistTile to={paths.playlist(p.id)} name={p.name} kind="playlist" tracks={p.tracks} />,
-    })),
-    ...artists.slice(0, 6).map((a) => ({ key: `artist-${a.name}`, node: <ArtistTile artist={a} /> })),
-  ].slice(0, 9);
+  const pinned = personal.pins.map(key=>{
+    const [kind,id]=key.split(":");
+    const p=playlists.find(p=>p.id===id);
+    const a=personal.albums.find(a=>a.id===id);
+    const f=personal.following.find(f=>f.id===id);
+    if(kind==="playlist" && p)return <PlaylistTile key={key} to={paths.playlist(p.id)} name={p.name} kind="playlist" tracks={p.tracks}/>;
+    if(kind==="album" && a)return <Link key={key} to={paths.album(id)}><Artwork src={a.art} fallback={a.thumb} className="aspect-square w-full rounded-xl"/><span className="block truncate text-xs">{a.title}</span></Link>;
+    if(kind==="artist" && f)return <Link key={key} to={paths.artist(id)}><Artwork src={f.banner} className="aspect-square w-full rounded-full"/><span className="block truncate text-center text-xs">{f.name}</span></Link>;
+    return null;
+  }).filter(Boolean);
 
   const rows: LibraryGroupRow[] = [
     { id: "playlists", label: t.library.sectionPlaylists, icon: <ListBulletsIcon size={20} />, href: "#library-playlists" },
@@ -223,15 +241,23 @@ export default function Library() {
         </section>
       )}
 
-      {pinned.length > 0 && (
-        <ul className={`${tileClass} pt-3`}>
-          {pinned.map((item) => (
-            <li key={item.key}>{item.node}</li>
-          ))}
-        </ul>
-      )}
+      {pinned.length > 0 && <section className="pt-5"><SectionTitle title="Pinned"/><div className={tileClass+" pt-3"}>{pinned}</div></section>}
 
       <LibraryGroups rows={rows} />
+      {personal.following.length>0 && <section className="pt-6">
+        <div className="flex items-center justify-between"><SectionTitle title="Following"/>
+          <button type="button" className="mr-4 p-2 text-sm font-semibold text-accent-text" disabled={refreshing}
+            onClick={()=>{setRefreshing(true);void refreshArtists(true).finally(()=>setRefreshing(false))}}>{refreshing?"Checking...":"Refresh"}</button></div>
+        <div className="no-scrollbar flex gap-4 overflow-x-auto px-4 py-3">
+          {personal.following.map(a=><Link key={a.id} to={paths.artist(a.id)} state={{name:a.name}} className="w-24 shrink-0 text-center">
+            <Artwork src={a.banner} className="size-24 rounded-full"/><span className="mt-2 block truncate text-sm">{a.name}</span></Link>)}
+        </div>
+        {!!releases.length && <AlbumRow title="Latest from artists you follow" albums={releases}/>}
+      </section>}
+      {personal.songs.length>0 && <details className="mx-4 mt-5">
+        <summary className="cursor-pointer py-2 text-lg font-semibold">Saved Songs ({personal.songs.length})</summary>
+        <TrackList tracks={personal.songs} header={false}/>
+      </details>}
 
       {recentlyAdded.length > 0 && (
         <section className="pt-7">
@@ -256,10 +282,10 @@ export default function Library() {
       )}
 
       <ChartCard
-        tracks={history}
+        tracks={ranked}
         title={t.library.top100}
-        subtitle={t.library.top100Sub(history.length)}
-        onPlay={(_track, position) => playList(history, position)}
+        subtitle="Most played on this device"
+        onPlay={(_track, position) => playList(ranked, position)}
       />
 
       <section id="library-playlists" className="scroll-mt-28 pt-8">
@@ -297,9 +323,9 @@ export default function Library() {
         <section id="library-albums" className="scroll-mt-28 pt-8">
           <SectionTitle title={t.library.sectionAlbums} />
           <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-5 px-4 sm:grid-cols-3 md:px-6 lg:grid-cols-5 2xl:grid-cols-7">
-            {albums.slice(0, 14).map((album) => (
-              <li key={album.name}>
-                <Link to={searchTo(`${album.name} ${album.artist}`.trim(), "albums")} className="group block min-w-0">
+            {albums.map((album) => (
+              <li key={album.id??album.name+album.artist}>
+                <Link to={album.id?paths.album(album.id):searchTo(`${album.name} ${album.artist}`.trim(), "albums")} className="group block min-w-0">
                   <Artwork
                     src={album.art}
                     fallback={album.thumb}
@@ -318,30 +344,23 @@ export default function Library() {
         <section id="library-songs" className="scroll-mt-28 pt-8">
           <SectionTitle title={t.library.sectionSongs} />
           <div className="mt-2 px-2 md:px-3">
-            <TrackList tracks={tracks.slice(0, 12)} context={tracks} header={false} />
+            <TrackList tracks={showAll?tracks:tracks.slice(0, 12)} context={tracks} header={false} />
           </div>
           {tracks.length > 12 && (
-            <Link to={paths.history} className="ml-6 mt-2 inline-flex items-center gap-0.5 text-sm font-medium text-fg-2 hover:text-fg">
-              {t.home.seeAll} <CaretRightIcon size={14} weight="bold" />
-            </Link>
+            <button type="button" onClick={()=>setShowAll(!showAll)} className="ml-6 mt-2 inline-flex items-center gap-0.5 text-sm font-medium text-fg-2 hover:text-fg">
+              {showAll?"Show less":t.home.seeAll} <CaretRightIcon size={14} weight="bold" />
+            </button>
           )}
         </section>
       )}
 
       <section id="library-downloaded" className="scroll-mt-28 pt-8">
         <SectionTitle title={t.library.sectionDownloaded} />
-        <div className="mx-4 mt-3 flex items-center gap-3 rounded-[16px] bg-surface-1 p-4 ring-1 ring-line md:mx-6">
-          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-surface-3 text-fg-2">
-            <DownloadSimpleIcon size={20} />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-[15px] font-medium">{t.library.noDownloadsTitle}</span>
-            <span className="block text-sm text-fg-2">{t.library.noDownloads}</span>
-          </span>
-        </div>
+        {personal.downloads.length ? <div className="mt-2 px-2"><TrackList tracks={personal.downloads} header={false}/></div> :
+          <p className="px-4 pt-3 text-sm text-fg-2">Choose Download from a song menu to listen offline.</p>}
       </section>
 
-      {favorites.length === 0 && playlists.length === 0 && history.length === 0 && (
+      {!tracks.length && !personal.following.length && playlists.length === 0 && history.length === 0 && (
         <div className="mx-4 mt-6 flex items-center gap-3 rounded-[16px] bg-surface-2 p-4 ring-1 ring-line md:mx-6">
           <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-text">
             <HeartIcon size={20} />

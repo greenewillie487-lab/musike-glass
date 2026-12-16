@@ -1,3 +1,5 @@
+import {usePersonal as usePins,togglePin} from "../stores/personal";
+import {QueueList} from "../components/Queue";
 import { DotsThreeIcon, MagnifyingGlassIcon, PauseIcon, PencilSimpleIcon, PlayIcon, ShuffleIcon, TrashIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -27,10 +29,13 @@ export default function Collection({ kind }: Props) {
   const toggle = usePlayer((s) => s.toggle);
   const queue = usePlayer((s) => s.queue);
   const status = usePlayer((s) => s.status);
+  const [editing,setEditing]=useState(false);
   const [renaming, setRenaming] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const t = useT();
+  const pinKey="playlist:"+id;
+  const pinned=usePins(s=>s.pins.includes(pinKey));
 
   const playlist = kind === "playlist" ? lib.playlists.find((p) => p.id === id) : undefined;
   const tracks: Track[] = kind === "favorites" ? lib.favorites : kind === "history" ? lib.history : playlist?.tracks ?? [];
@@ -106,6 +111,8 @@ export default function Collection({ kind }: Props) {
         >
           <ShuffleIcon size={24} />
         </IconButton>
+        {playlist && tracks.length>1 && <button type="button" className="rounded-full bg-surface-3 px-4 py-3 font-semibold text-accent-text" onClick={()=>setEditing(v=>!v)}>{editing?"Done":"Reorder"}</button>}
+        {playlist && <button type="button" aria-pressed={pinned} onClick={()=>togglePin(pinKey)} className="rounded-full bg-surface-3 px-3 py-2 text-sm font-semibold text-accent-text">{pinned?"Unpin":"Pin"}</button>}
         {kind === "playlist" && (
           <IconButton label={t.collection.more} size="lg" onClick={() => setMoreOpen(true)}>
             <DotsThreeIcon size={26} weight="bold" />
@@ -114,7 +121,7 @@ export default function Collection({ kind }: Props) {
       </div>
 
       <div className="px-2 md:px-3">
-        {tracks.length > 0 ? (
+        {editing && playlist && tracks.length>1 ? <QueueList playlist={playlist}/> : tracks.length > 0 ? (
           <TrackList tracks={tracks} playlistId={playlist?.id} showAlbum />
         ) : (
           <EmptyState

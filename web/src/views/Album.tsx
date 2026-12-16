@@ -1,3 +1,6 @@
+import {usePersonal as usePins,togglePin} from "../stores/personal";
+import {usePersonal,saveAlbum,downloadRelease,offlineAvailable} from "../stores/personal";
+import {toast} from "../stores/ui";
 import { ArtistLinks } from "../components/ArtistLinks";
 import { ArrowRightIcon, MusicNotesIcon, PauseIcon, PlayIcon, PlaylistIcon, ShuffleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { useState } from "react";
@@ -21,6 +24,8 @@ export default function Album() {
   const location = useLocation();
   const lang = useI18n((s) => s.lang);
   const t = useT();
+  const pinKey="album:"+id;
+  const pinned=usePins(s=>s.pins.includes(pinKey));
   const page = useRemote<AlbumPage>(`album:${lang}:${id}`, (signal) => api.album(id, signal));
   const playList = usePlayer((s) => s.playList);
   const toggle = usePlayer((s) => s.toggle);
@@ -30,7 +35,9 @@ export default function Album() {
   const [saved, setSaved] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const album = page.status === "ok" ? page.data : null;
+  const stored=usePersonal(s=>s.albums.find(a=>a.id===id));
+  const [busy,setBusy]=useState(false);
+  const album = page.status === "ok" ? page.data : stored;
   const tracks = album?.tracks ?? [];
   const title = album?.title || (location.state as { name?: string } | null)?.name || t.album.fallbackName;
   // The queue holds exactly this album: the big button pauses and resumes instead of starting over.
@@ -67,6 +74,11 @@ export default function Album() {
             <h1 className="max-w-full text-[28px] leading-[1.1] font-bold tracking-tight break-words md:text-5xl">{title}</h1>
             {album?.artist &&
               <ArtistLinks name={album.artist} id={album.artistId}/>}
+            {album && <div className="mt-2 flex flex-wrap justify-center gap-2">
+              {stored && <button type="button" aria-pressed={pinned} onClick={()=>togglePin(pinKey)} className="rounded-full bg-surface-3 px-3 py-2 text-sm font-semibold text-accent-text">{pinned?"Unpin":"Pin"}</button>}
+              <button type="button" className="rounded-full bg-accent-soft px-4 py-3 text-sm font-semibold text-accent-text" onClick={()=>saveAlbum(album)}>{stored?"Remove from Saved Albums":"+ Save Album"}</button>
+              {offlineAvailable && <button type="button" className="rounded-full bg-surface-3 px-4 py-3 text-sm font-semibold" disabled={busy} onClick={()=>{setBusy(true);void downloadRelease(id).catch(()=>toast("Cannot download this album","error")).finally(()=>setBusy(false))}}>{busy?"Downloading...":"Download"}</button>}
+            </div>}
             {album?.info && <p className="font-mono text-[13px] text-fg-2">{album.info}</p>}
           </div>
         </div>
@@ -104,9 +116,9 @@ export default function Album() {
         </div>
       )}
 
-      {page.status === "loading" && <TrackListSkeleton />}
+      {!album && page.status === "loading" && <TrackListSkeleton />}
 
-      {page.status === "error" && (
+      {!album && page.status === "error" && (
         <EmptyState
           icon={<WarningCircleIcon size={28} />}
           title={t.album.openFailed}

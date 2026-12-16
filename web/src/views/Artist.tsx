@@ -1,3 +1,6 @@
+import {usePersonal as usePins,togglePin} from "../stores/personal";
+import {downloadRelease,follow,offlineAvailable,releases,usePersonal} from "../stores/personal";
+import {toast} from "../stores/ui";
 import { ArtistCards } from "../components/ArtistLinks";
 import {
   CaretRightIcon,
@@ -34,6 +37,8 @@ export default function Artist() {
   const location = useLocation();
   const lang = useI18n((s) => s.lang);
   const t = useT();
+  const pinKey="artist:"+id;
+  const pinned=usePins(s=>s.pins.includes(pinKey));
   // The bio comes from YouTube Music in the app language.
   const page = useRemote<ArtistPage>(`artist:${lang}:${id}`, (signal) => api.artist(id, signal));
   const [fullBio, setFullBio] = useState(false);
@@ -54,8 +59,8 @@ export default function Artist() {
   const tracks = page.status === "ok" ? page.data.tracks : [];
   const favoriteIds = new Set(favorites.map((favorite) => favorite.id));
   const allFavorited = tracks.length > 0 && tracks.every((track) => favoriteIds.has(track.id));
-  const release = page.status === "ok" ? page.data.singles[0] ?? page.data.albums[0] : undefined;
-  const releaseIsSingle = page.status === "ok" && page.data.singles.length > 0;
+  const release = page.status === "ok" ? releases(page.data)[0] : undefined;
+  const releaseIsSingle = page.status === "ok" && page.data.singles.some(r=>r.id===release?.id);
 
   const shareArtist = async () => {
     const url = window.location.href;
@@ -81,8 +86,8 @@ export default function Artist() {
     else void addFavorites(tracks.filter((track) => !favoriteIds.has(track.id)));
   };
 
-  const openYouTube = (query: string) =>
-    window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, "_blank", "noopener");
+  const following=usePersonal(s=>s.following.some(a=>a.id===id));
+  const [busy,setBusy]=useState(false);
 
   return (
     <div className="pb-8">
@@ -100,6 +105,7 @@ export default function Artist() {
           back={<HeroBackButton fallback={paths.search} />}
           actions={
             <>
+              {following && <button type="button" aria-pressed={pinned} onClick={()=>togglePin(pinKey)} className="rounded-full bg-surface-3 px-3 py-2 text-sm font-semibold text-accent-text">{pinned?"Unpin":"Pin"}</button>}
               <GlassCircleButton label={copy.share} onClick={() => void shareArtist()}>
                 <ShareNetworkIcon size={18} weight="bold" />
               </GlassCircleButton>
@@ -156,7 +162,10 @@ export default function Artist() {
           <h1 className="mt-3 max-w-[22ch] text-[30px] leading-[1.05] font-bold tracking-tight text-balance text-white drop-shadow-lg md:text-5xl">
             {name}
           </h1>
-          <div className="mt-5 flex items-center gap-5">
+          {page.status==="ok" && <button type="button" aria-pressed={following}
+            className="mt-3 rounded-full border border-white/50 bg-black/35 px-5 py-2 text-sm font-semibold text-white"
+            onClick={()=>follow(page.data)}>{following?"Following":"+ Follow"}</button>}
+          <div className="mt-4 flex items-center gap-5">
             <GlassCircleButton
               label={copy.about}
               aria-expanded={fullBio}
@@ -217,12 +226,12 @@ export default function Artist() {
             </Link>
             <button
               type="button"
-              onClick={() => openYouTube(`${name} ${release.title}`)}
-              aria-label={t.trackMenu.openYoutube}
-              title={t.trackMenu.openYoutube}
+              disabled={busy || !offlineAvailable}
+              onClick={()=>{setBusy(true);void downloadRelease(release.id).catch(()=>toast("Cannot download this release","error")).finally(()=>setBusy(false))}}
+              aria-label="Download release" title="Download release"
               className="grid size-9 shrink-0 place-items-center rounded-full text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg"
             >
-              <DownloadSimpleIcon size={19} />
+              {busy?"...":<DownloadSimpleIcon size={19} />}
             </button>
           </div>
         </section>
@@ -263,7 +272,7 @@ export default function Artist() {
 
       {/* Below the hits: the rest of the real catalog stays reachable. */}
       {page.status === "ok" && page.data.albums.length > 0 && <AlbumRow title={t.artist.albums} albums={page.data.albums} />}
-      {page.status === "ok" && page.data.singles.length > 0 && <AlbumRow title={t.artist.singles} albums={page.data.singles} />}
+      {page.status === "ok" && page.data.singles.some(r=>r.id===release?.id) && <AlbumRow title={t.artist.singles} albums={page.data.singles} />}
       {page.status==="ok" && page.data.related && <ArtistCards items={page.data.related} title="Related Artists"/>}
     </div>
   );
