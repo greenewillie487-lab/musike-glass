@@ -1,3 +1,4 @@
+import {LiveCharts} from "./components/ChartCard";
 import { ArtistLookup } from "./components/ArtistLinks";
 import { SidebarSimpleIcon, GearSixIcon } from "@phosphor-icons/react";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
@@ -161,6 +162,7 @@ export default function App() {
               <Route path="/search/performer" element={<ArtistLookup />} />
               <Route path="/search/artist/:id" element={<Artist />} />
               <Route path="/search/album/:id" element={<Album />} />
+              <Route path="/library/charts" element={<LiveCharts />} />
               <Route path={paths.library} element={<Library />} />
               <Route path={paths.favorites} element={<Collection kind="favorites" />} />
               <Route path={paths.history} element={<Collection kind="history" />} />
