@@ -77,6 +77,7 @@ const iosMedia: SystemMedia = {
       action,
       position,
     ) => handler(action as Parameters<typeof handler>[0], position);
+    iosBridge?.postMessage({type:"ready"});
   },
 };
 
