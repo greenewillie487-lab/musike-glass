@@ -156,6 +156,7 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
     private var ramp: Timer?
 
     private func makeItem(_ url: URL) -> AVPlayerItem {
+        if url.isFileURL { return AVPlayerItem(url: url) }
         let asset = AVURLAsset(url: url, options: [
             "AVURLAssetHTTPHeaderFieldsKey": [
                 "User-Agent": "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
@@ -196,11 +197,20 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
             emit("error", ["message": "No stream"])
             return
         }
-        let ready = preparedLink == link && prepared?.currentItem?.status == .readyToPlay
-        let newPlayer = ready ? prepared! : AVPlayer(playerItem: makeItem(url))
+        // AVPlayer can publish currentItem asynchronously. Keep the item we made
+        // so an early play or seek cannot be dropped while the player attaches it.
+        let newItem: AVPlayerItem
+        let newPlayer: AVPlayer
+        if preparedLink == link, let primed = prepared, let first = primed.currentItem,
+           first.status == .readyToPlay {
+            newItem = first
+            newPlayer = primed
+        } else {
+            newItem = makeItem(url)
+            newPlayer = AVPlayer(playerItem: newItem)
+        }
         prepared = nil
         preparedLink = nil
-        guard let newItem = newPlayer.currentItem else { return }
         knownDuration = Self.knownDurations[link]
         // Keep a visible amount ahead of the playhead, so the buffered part of the progress bar means something.
         newItem.preferredForwardBufferDuration = 30
