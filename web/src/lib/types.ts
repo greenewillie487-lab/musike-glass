@@ -59,6 +59,7 @@ export interface AlbumCard {
 }
 
 export interface ArtistPage {
+  related?: GenreArtist[];
   id: string;
   name: string;
   description: string;
