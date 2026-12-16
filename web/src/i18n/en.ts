@@ -44,6 +44,7 @@ export const en = {
   },
 
   nav: {
+    new: "New",
     main: "Main navigation",
     home: "Home",
     search: "Search",
@@ -80,6 +81,7 @@ export const en = {
   },
 
   library: {
+    loadError: "Could not load your library.",
     backup: "Library backup (export or import)",
     newShort: "New",
     create: "Create",
@@ -435,7 +437,7 @@ export const en = {
 
   backup: {
     yourData: "Your data",
-    body: "Take your playlists, favorites and history to another computer or to the desktop app: export a file here and import it into the other Zidon.",
+    body: "Export a backup of your library and settings or restore one from Files. Downloaded audio stays on this device.",
     export: "Export",
     exporting: "Exporting",
     import: "Import",

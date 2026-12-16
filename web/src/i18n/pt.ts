@@ -39,6 +39,7 @@ export const pt: Messages = {
   },
 
   nav: {
+    new: "Novidades",
     main: "Navegação principal",
     home: "Início",
     search: "Buscar",
@@ -75,6 +76,7 @@ export const pt: Messages = {
   },
 
   library: {
+    loadError: "Não foi possível carregar sua biblioteca.",
     backup: "Backup da biblioteca (exportar ou importar)",
     newShort: "Nova",
     create: "Criar",
@@ -429,7 +431,7 @@ export const pt: Messages = {
 
   backup: {
     yourData: "Seus dados",
-    body: "Leve playlists, favoritas e histórico para outro computador ou para o app desktop: exporte um arquivo aqui e importe na outra instância do Zidon.",
+    body: "Exporte sua biblioteca e ajustes ou restaure um backup dos Arquivos. Os downloads ficam neste dispositivo.",
     export: "Exportar",
     exporting: "Exportando",
     import: "Importar",
