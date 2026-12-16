@@ -17,11 +17,12 @@ export function useRemote<T>(key: string, load: (signal: AbortSignal) => Promise
     setState({ status: "loading" });
     load(ctrl.signal)
       .then((data) => {
+        if (ctrl.signal.aborted) return;
         if (memo.size >= MEMO_LIMIT) memo.delete(memo.keys().next().value!);
         memo.set(key, data);
         setState({ status: "ok", data });
       })
-      .catch((e: Error) => e.name !== "AbortError" && setState({ status: "error", message: e.message }));
+      .catch((e: Error) => !ctrl.signal.aborted && e.name !== "AbortError" && setState({ status: "error", message: e.message }));
     return () => ctrl.abort();
   }, [key, attempt]);
 
