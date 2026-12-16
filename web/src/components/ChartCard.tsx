@@ -1,4 +1,4 @@
-import {applePage,type Shelves,type ShelfItem} from "../lib/charts";
+import {chartMatch,applePage,type Shelves,type ShelfItem} from "../lib/charts";
 import {CaretLeftIcon,DotsThreeIcon,CaretDownIcon} from "@phosphor-icons/react";
 import {useUi,toast} from "../stores/ui";
 import {useEffect,useRef,useState} from "react";
@@ -86,9 +86,7 @@ function Rankings({country,kind,compact=false}:{country:string;kind:Kind;compact
     const seq=++request.current;
     setBusy(item.id??"");
     const query=(item.name+" "+item.artistName).trim();
-    const tidy=(s:string)=>s.toLowerCase().split(/[(]/)[0].replace(/[^\p{L}\p{N}]/gu,"");
-    const matches=(name:string,artist:string)=>tidy(name)===tidy(item.name) && !!tidy(artist) &&
-      (tidy(artist).includes(tidy(item.artistName))||tidy(item.artistName).includes(tidy(artist)));
+    const matches=(name:string,artist:string)=>chartMatch(item,name,artist);
     try{
       if(kind==="albums"){
         const album=(await api.searchAlbums(query)).find(a=>matches(a.title,a.artist));
@@ -217,8 +215,7 @@ function ChartBrowser({source,section,label}:{source:string;section:string;label
     const seq=++token.current;
     setBusy(t.name);
     const query=t.name+" "+t.artistName;
-    const norm=(v:string)=>v.toLowerCase().split("(")[0].replace(/[^\p{L}\p{N}]/gu,"");
-    const match=(title:string,artist:string)=>norm(t.name)===norm(title)&&!!norm(artist)&&(norm(t.artistName).includes(norm(artist))||norm(artist).includes(norm(t.artistName)));
+    const match=(title:string,artist:string)=>chartMatch(t,title,artist);
     try{
       if(k==="Top Albums"){
         const a=(await api.searchAlbums(query)).find(v=>match(v.title,v.artist));
