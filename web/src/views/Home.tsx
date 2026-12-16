@@ -184,6 +184,7 @@ function HomeHeader() {
       <div className="flex items-center gap-1.5">
         <button
           type="button"
+          data-home-settings=""
           onClick={openSettings}
           aria-label={attention ? t.nav.settingsAttention : t.nav.settings}
           title={t.nav.settings}
@@ -391,7 +392,7 @@ export default function Home() {
         tracks: history,
         start: 0,
       }
-    : playlists[0]
+    : playlists[0]?.tracks.length
       ? {
           label: t.home.yourPlaylist,
           title: playlists[0].name,
@@ -426,7 +427,13 @@ export default function Home() {
 
       {status !== "loading" && (
         <div className="flex flex-col gap-10">
-          {feature ? <FeatureCard feature={feature} /> : null}
+          {feature && <FeatureCard feature={feature} />}
+          {(show.homeShortcuts || (!feature && (charts.status !== "ok" || !charts.data) && genres.status === "error")) && (
+            <div className="mx-4 grid grid-cols-2 gap-3 md:mx-6">
+              <Link to={paths.search} className="rounded-2xl bg-surface-3 px-4 py-4 font-semibold text-accent-text">{t.nav.search}</Link>
+              <Link to={paths.library} className="rounded-2xl bg-surface-3 px-4 py-4 font-semibold text-accent-text">{t.nav.library}</Link>
+            </div>
+          )}
 
           {charts.status === "ok" && charts.data?.topSongs.length ? (
             <Section title={"Top Songs in the US"} action={<SeeAll to="/library/charts?country=us" />}>
