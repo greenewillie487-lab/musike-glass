@@ -5,7 +5,8 @@ import {
   PlayIcon,
   RadioIcon,
 } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Modal } from "../components/Modal";
 import { Link, useNavigate } from "react-router";
 import { Artwork } from "../components/Artwork";
 import { LogoMark } from "../components/Brand";
@@ -47,6 +48,130 @@ function CardBadge() {
 const railCardWidth =
   "w-[calc((100%_-_1rem)/2)] sm:w-[calc((100%_-_2rem)/3)] md:w-[calc((100%_-_3rem)/4)] lg:w-[calc((100%_-_4rem)/5)] xl:w-[calc((100%_-_5rem)/6)]";
 
+const avatarKey = "zidon.profile.photo";
+const cropLimit = (n:number) => Math.max(0, Math.min(1, n));
+
+function ProfilePhoto() {
+  const [photo,setPhoto]=useState(()=>{try{return localStorage.getItem(avatarKey) || ""}catch{return ""}});
+  const [open,setOpen]=useState(false);
+  const [draft,setDraft]=useState<HTMLImageElement | null>(null);
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState("");
+  const [zoom,setZoom]=useState(1);
+  const [offset,setOffset]=useState({x:0.5,y:0.5});
+  const drag=useRef<{id:number;left:number;top:number;x:number;y:number} | null>(null);
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const picker=(window as Window & {webkit?:{messageHandlers?:{zidonProfile?:{postMessage:(v:string)=>void}}}}).webkit?.messageHandlers?.zidonProfile;
+
+  useEffect(()=>{
+    if(!open)return;
+    let alive=true;
+    const receive=(e:Event)=>{
+      const data=(e as CustomEvent<string>).detail;
+      setError("");
+      if(data==="loading"){setLoading(true);return}
+      const fail=()=>{if(alive){setLoading(false);setError("Could not open this photo. Please choose another.")}};
+      if(typeof data!=="string" || !data.startsWith("data:image/jpeg;base64,")){fail();return}
+      const image=new Image();
+      image.onerror=fail;
+      image.onload=()=>{
+        if(!alive)return;
+        setLoading(false);setZoom(1);setOffset({x:0.5,y:0.5});setDraft(image);
+      };
+      image.src=data;
+    };
+    window.addEventListener("zidon-profile",receive);
+    return ()=>{alive=false;window.removeEventListener("zidon-profile",receive)};
+  },[open]);
+
+  const size=draft?Math.min(draft.naturalWidth,draft.naturalHeight)/zoom:1;
+  useEffect(()=>{
+    const ctx=canvas.current?.getContext("2d");
+    if(!draft || !ctx)return;
+    ctx.imageSmoothingQuality="high";
+    ctx.drawImage(draft,(draft.naturalWidth-size)*offset.x,(draft.naturalHeight-size)*offset.y,size,size,0,0,384,384);
+  },[draft,offset,size]);
+
+  function close(){setOpen(false);setDraft(null);setLoading(false);setError("");drag.current=null}
+  function save(next:string){
+    try{
+      if(next)localStorage.setItem(avatarKey,next);
+      else localStorage.removeItem(avatarKey);
+      setPhoto(next);close();
+    }catch{setError("Could not save the photo. Check available storage.")}
+  }
+  const t = useT();
+  const navigate = useNavigate();
+  const press = useRef<{timer:number;x:number;y:number} | null>(null);
+  const suppressTap = useRef(false);
+  function endPress() {
+    if (press.current) window.clearTimeout(press.current.timer);
+    press.current = null;
+  }
+  useEffect(() => endPress, []);
+  return <>
+    <button type="button" aria-label={t.nav.favorites}
+      title={picker ? t.nav.favorites + " (hold to change photo)" : t.nav.favorites}
+      style={{WebkitTouchCallout:"none", userSelect:"none"} as React.CSSProperties}
+      className="grid size-11 place-items-center rounded-full bg-gradient-to-br from-[#c9a7ff] to-[#7b52e0] shadow-[0_6px_18px_rgb(0_0_0/0.25)] ring-1 ring-white/30 transition-transform active:scale-95"
+      onPointerDown={e=>{
+        if (!picker || !e.isPrimary || e.button !== 0) return;
+        endPress();
+        suppressTap.current = false;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        press.current = {x:e.clientX, y:e.clientY, timer:window.setTimeout(()=>{
+          suppressTap.current = true;
+          setOpen(true);
+        },500)};
+      }}
+      onPointerMove={e=>{
+        const start = press.current;
+        if (start && Math.hypot(e.clientX-start.x,e.clientY-start.y)>10) {
+          suppressTap.current = true;
+          endPress();
+        }
+      }}
+      onPointerUp={endPress} onPointerCancel={endPress} onLostPointerCapture={endPress}
+      onContextMenu={e=>{e.preventDefault(); if(picker){endPress();suppressTap.current=true;setOpen(true)}}}
+      onKeyDown={e=>{if(picker && e.shiftKey && e.key==="Enter"){e.preventDefault();setOpen(true)}}}
+      onClick={e=>{if(!open && (!suppressTap.current || e.detail===0)) navigate(paths.favorites)}}
+    >
+      {photo ? <img src={photo} draggable={false} alt="" className="pointer-events-none size-11 rounded-full object-cover"/>
+        : <HeartIcon size={24} weight="fill" className="text-[#ff2d55]" />}
+    </button>
+    <Modal open={open} onClose={close} title="Favorites Photo">
+      <div className="flex max-h-[65dvh] flex-col items-center gap-3 overflow-y-auto px-1 pb-[144px] md:pb-4">
+        <div className="grid aspect-square w-[min(48vw,25dvh,210px)] shrink-0 place-items-center overflow-hidden rounded-full bg-surface-3 ring-1 ring-line">
+          {draft?<canvas ref={canvas} width={384} height={384} aria-label="Drag to position your photo"
+            className="size-full touch-none cursor-grab"
+            onPointerDown={e=>{
+              e.currentTarget.setPointerCapture(e.pointerId);
+              drag.current={id:e.pointerId,left:e.clientX,top:e.clientY,...offset};
+            }}
+            onLostPointerCapture={()=>{drag.current=null}}
+            onPointerMove={e=>{
+              const start=drag.current;
+              if(!start || start.id!==e.pointerId)return;
+              const scale=size/e.currentTarget.clientWidth;
+              const dx=draft.naturalWidth-size,dy=draft.naturalHeight-size;
+              setOffset({x:dx?cropLimit(start.x-(e.clientX-start.left)*scale/dx):0.5,
+                         y:dy?cropLimit(start.y-(e.clientY-start.top)*scale/dy):0.5});
+            }}/> : photo?<img src={photo} alt="Current profile" className="size-full"/>:<HeartIcon size={72} weight="fill" className="text-[#ff2d55]"/>}
+        </div>
+        {draft && <><p className="text-sm text-fg-2">Drag to position and slide to zoom</p>
+          <input type="range" aria-label="Photo zoom" className="h-8 w-4/5 accent-[#ff2d55]" min="1" max="3" step="0.01" value={zoom} onChange={e=>setZoom(Number(e.target.value))}/></>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {draft && <button type="button" disabled={loading} className="min-h-11 w-full rounded-full bg-accent font-semibold text-accent-ink"
+          onClick={()=>{if(canvas.current)save(canvas.current.toDataURL("image/jpeg",0.88))}}>Save Photo</button>}
+        <button type="button" disabled={loading} onClick={()=>picker?.postMessage("choose")}
+          className="min-h-11 w-full rounded-full bg-surface-3 font-semibold text-accent-text">{loading?"Loading photo...":draft||photo?"Choose Another Photo":"Choose Photo"}</button>
+        {photo && !draft && <button type="button" disabled={loading} onClick={()=>save("")} className="min-h-11 text-danger">Remove Photo</button>}
+        <p className="text-xs text-fg-2">Saved only on this device</p>
+      </div>
+    </Modal>
+  </>;
+}
+
 function HomeHeader() {
   const t = useT();
   const info = useSystem((s) => s.info);
@@ -67,14 +192,7 @@ function HomeHeader() {
           <GearSixIcon size={20} />
           {attention && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-accent ring-2 ring-bg" />}
         </button>
-        <Link
-          to={paths.favorites}
-          aria-label={t.nav.favorites}
-          title={t.nav.favorites}
-          className="grid size-11 place-items-center rounded-full bg-gradient-to-br from-[#c9a7ff] to-[#7b52e0] shadow-[0_6px_18px_rgb(0_0_0/0.25)] ring-1 ring-white/30 transition-transform active:scale-95"
-        >
-          <HeartIcon size={24} weight="fill" className="text-[#ff2d55]" />
-        </Link>
+        <ProfilePhoto />
       </div>
     </header>
   );
