@@ -6,8 +6,19 @@ probe = r'''
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let toneTest = CommandLine.arguments.contains("-toneTest")
         let started = Date()
+        if toneTest {
+            let url = docs.appendingPathComponent("tone.m4a")
+            let control = AVPlayer(url: url)
+            control.isMuted = true
+            control.play()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                let info = "Independent AVPlayer pos=\(control.currentTime().seconds) status=\(control.status.rawValue) item=\(control.currentItem?.status.rawValue ?? -1) reason=\(String(describing: control.reasonForWaitingToPlay)) error=\(String(describing: control.error))"
+                try? info.write(to: docs.appendingPathComponent("control.txt"), atomically: true, encoding: .utf8)
+                control.pause()
+            }
+        }
         func measureZidon() {
-            let url = docs.appendingPathComponent("tone.wav").absoluteString
+            let url = docs.appendingPathComponent("tone.m4a").absoluteString
             self.webView?.evaluateJavaScript("""
             (() => {
               if (\(toneTest) && !window.zTest && window.__musikeAudioEl && document.querySelector("main")) {
@@ -41,7 +52,7 @@ probe = r'''
             """) { result, error in
                 let report = result as? String ?? "{}"
                 let elapsed = Date().timeIntervalSince(started)
-                if toneTest && elapsed < 55 && !report.contains("\"phase\":\"complete\"") && !report.contains("\"phase\":\"exception\"") {
+                if toneTest && (elapsed < 13 || (elapsed < 45 && !report.contains("\"phase\":\"complete\"") && !report.contains("\"phase\":\"exception\""))) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { measureZidon() }
                     return
                 }
@@ -68,11 +79,19 @@ if sys.argv[1]=='prepare':
         }
     }
     private func play() {''')
+    text=text.replace('        player?.play()',r'''        player?.play()
+        if CommandLine.arguments.contains("-toneTest"), let testPlayer = player {
+            traceTest("outputs \(session.currentRoute.outputs.map { $0.portType.rawValue })")
+            DispatchQueue.main.asyncAfter(deadline: .now()+8) { [weak self] in
+                guard let self, testPlayer.currentTime().seconds == 0 else { return }
+                self.traceTest("Stall \(String(describing: testPlayer.reasonForWaitingToPlay)) error \(String(describing: testPlayer.error)) item \(String(describing: self.item?.error))")
+            }
+        }''')
     native.write_text(text)
     code=controller.read_text()
     marker='        applyPreviewState()'
     assert code.count(marker)==1
-    controller.write_text(code.replace(marker,marker+probe))
+    controller.write_text('import AVFoundation\n'+code.replace(marker,marker+probe))
     sys.exit()
 def sim(*args):
     return subprocess.check_output(['xcrun','simctl',*args],text=True,timeout=360).strip()
@@ -95,6 +114,8 @@ for family in ['iPhone','iPad']:
     u=d['udid']
     print(runtime,d['name'],flush=True)
     try:
+        if d['state']!='Booted':sim('boot',u)
+        subprocess.run(['open','-a','Simulator','--args','-CurrentDeviceUDID',u],timeout=30)
         sim('bootstatus',u,'-b')
         sim('install',u,str(app.resolve()))
         docs=Path(sim('get_app_container',u,bundle,'data'))/'Documents'
@@ -102,6 +123,8 @@ for family in ['iPhone','iPad']:
         with wave.open(str(docs/'tone.wav'),'wb') as f:
             f.setparams((1,2,44100,0,'NONE','NONE'))
             f.writeframes(b''.join(struct.pack('<h',int(900*math.sin(2*math.pi*440*i/44100))) for i in range(44100))*30)
+        subprocess.run(['afconvert','-f','m4af','-d','aac',str(docs/'tone.wav'),str(docs/'tone.m4a')],check=True)
+        assert (docs/'tone.m4a').stat().st_size > 1000
         for screen in ['audio','home','new','library','search']:
             name=family+'-'+screen
             route='/' if screen in ('home','audio') else '/'+screen
@@ -123,6 +146,8 @@ for family in ['iPhone','iPad']:
             check(r.get('route')==route and r.get('text',0)>0,name+' rendered')
             check(r.get('main',0)>240 and r['left']>=-1 and r['right']<=r['width']+1 and r['overflow']<=2,name+' bounds')
             if screen=='audio':
+                control=docs/'control.txt'
+                print(control.read_text() if control.exists() else 'Control not recorded',flush=True)
                 err=docs/'probe-error.txt'
                 if err.exists():print(err.read_text())
                 trace=docs/'native.log'
