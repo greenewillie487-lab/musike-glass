@@ -10,6 +10,7 @@ import {
   genreArtists,
   genres,
   searchAlbums,
+  searchArtists,
 } from "../../../server/src/browse";
 import { msg, tr, type MsgKey } from "../../../server/src/i18n";
 import * as library from "../../../server/src/library";
@@ -70,6 +71,7 @@ export const api: MusikeApi = {
       return genrePage(id, getLang());
     }, signal),
   genreArtists: (id, offset) => call(() => genreArtists(id, offset, getLang())),
+  searchArtists: (q,signal) => call(() => searchArtists(q.trim().slice(0,160),getLang()),signal),
   artist: (id, signal) =>
     call(async () => {
       if (!ARTIST_ID.test(id)) throw fail(400, "invalidArtist");
