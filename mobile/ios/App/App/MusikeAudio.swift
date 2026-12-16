@@ -1,3 +1,4 @@
+import AVKit
 import AVFoundation
 import Capacitor
 import MediaPlayer
@@ -41,6 +42,7 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
     private var statusObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
     /// The system's own media volume: the hardware buttons and the app's slider are one and the same control.
+    private let routePicker = AVRoutePickerView(frame: CGRect(x: -100, y: 0, width: 44, height: 44))
     private let volumeView = MPVolumeView(frame: CGRect(x: -4000, y: -100, width: 10, height: 10))
     private var volumeObservation: NSKeyValueObservation?
     private var interruptionObserver: NSObjectProtocol?
@@ -50,6 +52,7 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
     func attach(_ webView: WKWebView?) {
         self.webView = webView
         // MPVolumeView only drives the system volume from inside the view hierarchy; park it off screen.
+        webView?.addSubview(routePicker)
         webView?.addSubview(volumeView)
         volumeObservation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] _, _ in
             self?.emitVolume()
@@ -109,6 +112,55 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
 
     // MARK: - What the web app sends
 
+    private func offline(_ id: String, _ link: String) {
+        guard id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil else { return }
+        let finish: (Bool) -> Void = { [weak self] ok in
+            DispatchQueue.main.async {
+                self?.webView?.callAsyncJavaScript(
+                    "window.dispatchEvent(new CustomEvent('zidon-offline',{detail:{id,ok}}))",
+                    arguments: ["id": id, "ok": ok], in: nil, in: .page, completionHandler: nil)
+            }
+        }
+        let fm = FileManager.default
+        guard let base = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { finish(false); return }
+        var folder = base.appendingPathComponent("ZidonOffline", isDirectory: true)
+        let target = folder.appendingPathComponent(id + ".m4a")
+        do {
+            if link.isEmpty {
+                if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+                finish(true)
+                return
+            }
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            var flags = URLResourceValues()
+            flags.isExcludedFromBackup = true
+            try folder.setResourceValues(flags)
+        } catch { finish(false); return }
+        guard let url = URL(string: link), url.scheme == "https",
+              url.host?.hasSuffix(".googlevideo.com") == true else { finish(false); return }
+        var request = URLRequest(url: url)
+        request.setValue("com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)", forHTTPHeaderField: "User-Agent")
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 160
+        let session = URLSession(configuration: config)
+        session.downloadTask(with: request) { file, response, error in
+            defer { session.finishTasksAndInvalidate() }
+            guard error == nil, let file, let http = response as? HTTPURLResponse,
+                  http.statusCode == 200, http.url?.host?.hasSuffix(".googlevideo.com") == true,
+                  let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  bytes > 1024, http.expectedContentLength < 0 || Int64(bytes) == http.expectedContentLength,
+                  let input = try? FileHandle(forReadingFrom: file) else { finish(false); return }
+            let header = input.readData(ofLength: 8)
+            input.closeFile()
+            guard header.suffix(4) == Data("ftyp".utf8) else { finish(false); return }
+            do {
+                if fm.fileExists(atPath: target.path) { _ = try fm.replaceItemAt(target, withItemAt: file) }
+                else { try fm.moveItem(at: file, to: target) }
+                finish(true)
+            } catch { finish(false) }
+        }.resume()
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "musikeAudio",
               let body = message.body as? [String: Any],
@@ -116,6 +168,12 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
         else { return }
 
         switch command {
+        case "airplay":
+            routePicker.layoutIfNeeded()
+            routePicker.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .touchUpInside)
+        case "offline":
+            guard message.frameInfo.isMainFrame, let id = body["id"] as? String, let link = body["url"] as? String else { return }
+            offline(id, link)
         case "sleep":
             scheduleSleep(body["until"] as? Double ?? 0)
         case "prime":
