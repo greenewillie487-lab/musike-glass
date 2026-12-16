@@ -256,3 +256,52 @@ export function useCharts(): ChartsState {
   }, []);
   return state;
 }
+
+export type ShelfItem={name:string;artistName:string;artworkUrl100:string;url:string;explicit:boolean};
+export type Shelves=Record<string,ShelfItem[]>;
+interface AppleTile {
+  title?:string;titleLinks?:{title:string}[];subtitleLinks?:{title:string}[];artistName?:string;
+  artwork?:{dictionary?:{url?:string}};contentDescriptor?:{url?:string};showExplicitBadge?:boolean;
+}
+export function parseShelves(json:string):Shelves {
+  const output:Shelves={};
+  const sections=JSON.parse(json).data?.[0]?.data?.sections??[];
+  for(const section of sections){
+    const key=section.id?.startsWith("track-list -")?"Tracks":section.header?.item?.titleLink?.title;
+    if(!["Tracks","Top Songs","City Charts","Daily Top 100","Top Playlists","Top Albums","Top Videos"].includes(key))continue;
+    const tiles:ShelfItem[]=[];
+    for(const entry of section.items as AppleTile[]){
+      const name=entry.title||entry.titleLinks?.[0]?.title;
+      const artistName=entry.artistName||entry.subtitleLinks?.[0]?.title||"Apple Music";
+      const url=entry.contentDescriptor?.url??"";
+      const art=entry.artwork?.dictionary?.url??"";
+      if(!name||!art.startsWith("https://"))continue;
+      const artworkUrl100=art.replace("{w}","480").replace("{h}",key==="Top Videos"?"270":"480").replace("{f}","jpg");
+      tiles.push({name,artistName,url,artworkUrl100,explicit:!!entry.showExplicitBadge});
+    }
+    if(tiles.length)output[key]=tiles;
+  }
+  return output;
+}
+const shelfCache=new Map<string,{time:number;data:Shelves}>();
+export function applePage(url:string,force=false):Promise<Shelves|null>{
+  const hit=shelfCache.get(url);
+  if(!force&&hit&&Date.now()-hit.time<900000)return Promise.resolve(hit.data);
+  if(!live)return Promise.resolve(null);
+  wire();
+  const id="page-"+Math.random().toString(36).slice(2);
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>{pending.delete(id);resolve(null)},28000);
+    pending.set(id,json=>{
+      clearTimeout(timer);
+      try{
+        const data=parseShelves(json);
+        if(!Object.keys(data).length){resolve(null);return}
+        if(shelfCache.size>=12)shelfCache.delete(Array.from(shelfCache.keys())[0]);
+        shelfCache.set(url,{time:Date.now(),data});
+        resolve(data);
+      }catch{resolve(null)}
+    });
+    live.postMessage({id,url});
+  });
+}
