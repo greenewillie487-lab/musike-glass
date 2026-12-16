@@ -1,3 +1,4 @@
+import { ArtistLinks } from "./ArtistLinks";
 import { QueueIcon, XIcon } from "@phosphor-icons/react";
 import { useT } from "../i18n";
 import { cn, formatTime } from "../lib/format";
@@ -39,11 +40,11 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
         <Artwork src={track.thumb} className="pointer-events-none size-10 rounded-[8px]" />
         <div className="pointer-events-none min-w-0 flex-1">
           <p className={cn("truncate text-sm font-medium", isCurrent ? "text-accent-text" : "text-fg")}>{track.title}</p>
-          <p className="truncate text-xs text-fg-2">{track.artist}</p>
+          <p className="truncate text-xs text-fg-2"><ArtistLinks name={track.artist}/></p>
         </div>
         {isCurrent ? (
           <Equalizer live={live} className="mr-2" />
-        ) : (
+        ) : i<index ? null : (
           <>
             <span className="pointer-events-none font-mono text-xs text-fg-3 tabular-nums group-hover:hidden">
               {track.duration ? formatTime(track.duration) : ""}
@@ -53,7 +54,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
               onClick={() => removeAt(i)}
               aria-label={t.queue.removeX(track.title)}
               title={t.queue.remove}
-              className="relative z-10 hidden size-8 place-items-center rounded-full text-fg-2 hover:bg-surface-4 hover:text-fg group-hover:grid max-md:grid"
+              className="relative z-10 grid size-10 place-items-center rounded-full text-fg-2 hover:bg-surface-4 hover:text-fg group-hover:grid max-md:grid"
             >
               <XIcon size={16} />
             </button>
@@ -64,10 +65,11 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
   };
 
   return (
-    <div className={cn("flex flex-col gap-4", compact ? "" : "pb-4")}>
+    <div className={cn("z-queue flex flex-col gap-4", compact ? "" : "pb-4")}>
       <section>
         <h3 className="px-2 pb-1.5 text-xs font-medium text-fg-3">{t.queue.nowPlaying}</h3>
         <ul>{row(index, true)}</ul>
+        {index>0 && <details className="z-played"><summary>Earlier in queue · {index}</summary><ul>{queue.slice(0,index).map((_,i)=>row(index-1-i,false))}</ul></details>}
       </section>
 
       <section>

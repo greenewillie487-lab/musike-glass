@@ -4,6 +4,7 @@ import {
   GearSixIcon,
   HeartIcon,
   HouseIcon,
+  SparkleIcon,
   MagnifyingGlassIcon,
   PlusIcon,
 } from "@phosphor-icons/react";
@@ -22,6 +23,7 @@ import { NamePlaylistDialog } from "./Dialogs";
 
 const nav = [
   { to: paths.home, key: "home", Icon: HouseIcon, end: true },
+  { to: paths.new, key: "new", Icon: SparkleIcon, end: true },
   { to: paths.search, key: "search", Icon: MagnifyingGlassIcon, end: false },
   { to: paths.library, key: "library", Icon: BooksIcon, end: false },
 ] as const;
@@ -117,7 +119,7 @@ export function Rail() {
               key={to}
               to={to}
               end={end}
-              title={t.nav[key]}
+              title={key==="new"?"New":t.nav[key]}
               className={({ isActive }) =>
                 cn(
                   "flex h-11 items-center justify-center gap-3 rounded-full transition-colors duration-200 wide:justify-start wide:px-4 [@media(max-height:540px)]:h-9",
@@ -128,7 +130,7 @@ export function Rail() {
               {({ isActive }) => (
                 <>
                   <Icon size={22} weight={isActive ? "fill" : "regular"} />
-                  <span className="hidden text-sm font-medium wide:inline">{t.nav[key]}</span>
+                  <span className="hidden text-sm font-medium wide:inline">{key==="new"?"New":t.nav[key]}</span>
                 </>
               )}
             </NavLink>

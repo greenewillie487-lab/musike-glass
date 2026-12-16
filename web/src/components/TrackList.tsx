@@ -1,3 +1,4 @@
+import { ArtistLinks } from "./ArtistLinks";
 import { ClockIcon, DotsThreeIcon, DownloadSimpleIcon, HeartIcon, VideoCameraIcon } from "@phosphor-icons/react";
 import { memo, type MouseEvent } from "react";
 import { useT } from "../i18n";
@@ -75,7 +76,7 @@ const TrackRow = memo(function TrackRow({ track, position, onPlay, playlistId, s
         </p>
         <p className="mt-0.5 flex items-center gap-1.5 truncate text-[13px] text-fg-2">
           {track.kind === "video" && <VideoCameraIcon size={13} className="shrink-0 text-fg-3" aria-label={t.common.video} />}
-          <span className="truncate">{track.artist || t.common.youtube}</span>
+          <span className="truncate">{track.artist ? <ArtistLinks name={track.artist}/> : t.common.youtube}</span>
         </p>
       </div>
 
@@ -120,7 +121,7 @@ const TrackRow = memo(function TrackRow({ track, position, onPlay, playlistId, s
         title={t.trackList.more}
         className={cn(
           "relative z-10 grid size-9 place-items-center rounded-full text-fg-2 transition-[opacity,background-color] hover:bg-surface-3 hover:text-fg",
-          !artistStyle && "md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100",
+          !artistStyle && "[@media(hover:hover)]:md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100",
         )}
       >
         <DotsThreeIcon size={22} weight="bold" />

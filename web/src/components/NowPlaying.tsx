@@ -1,3 +1,4 @@
+import { ArtistLinks } from "./ArtistLinks";
 import {
   CaretDownIcon,
   ChatTextIcon,
@@ -97,7 +98,7 @@ function TrackHeading({
       <div className="min-w-0 flex-1">
         <h2 className={cn("truncate font-semibold tracking-tight", large ? "text-[22px] leading-tight" : "text-lg")}>{track.title}</h2>
         <p className={cn("truncate", large ? "text-base" : "text-sm", status === "error" ? "text-danger" : "text-fg-2")}>
-          {statusText ?? [track.artist, track.album].filter(Boolean).join(" · ")}
+          {statusText ?? <><ArtistLinks name={track.artist}/>{track.album && " · "+track.album}</>}
         </p>
       </div>
       {chrome ? (
@@ -331,7 +332,7 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
   const t = useT();
   const lang = useI18n((s) => s.lang);
   const landscape = useLandscape();
-  const heading = (view === "lyrics" ? t.lyrics.title : t.nowPlaying.title).toLocaleUpperCase(lang);
+  const heading = view === "queue" ? "QUEUE" : (view === "lyrics" ? t.lyrics.title : t.nowPlaying.title).toLocaleUpperCase(lang);
   // In the lyrics view the chrome (top bar, track header, controls) hides while idle and returns on touch.
   const idle = useIdleControls(open && view === "lyrics");
   const chrome = (classes: string, hideHits = true) =>
@@ -362,7 +363,7 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
             if (info.offset.y > 120 || info.velocity.y > 700) onClose();
           }}
           data-theme={view === "lyrics" ? "dark" : undefined}
-          className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-bg md:hidden"
+          className="z-player fixed inset-0 z-40 flex flex-col overflow-hidden bg-bg"
         >
           {view === "lyrics" ? <LyricsBackdrop track={track} /> : <><img
             src={track.thumb}
@@ -373,7 +374,7 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
           <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-transparent via-bg/70 to-bg" />
           </>}
 
-          <div className="overlay-top relative flex min-h-0 flex-1 flex-col px-4 landscape:px-6" onPointerDown={idle.poke}>
+          <div className="z-stage overlay-top relative flex min-h-0 flex-1 flex-col px-4 landscape:px-6" onPointerDown={idle.poke}>
             <div className={chrome("flex h-12 shrink-0 touch-none items-center justify-between landscape:h-10", false)} onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("button")) drag.start(e); }}>
               <IconButton label={t.common.close} size="sm" onClick={onClose} className={cn(glassCircle, "-ml-1 text-fg")}>
                 <CaretDownIcon size={22} />
@@ -413,11 +414,12 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
                 </div>
               </div>
             ) : view === "queue" ? (
-              <div className="scroll-area -mx-3 flex-1 overflow-y-auto pb-6">
-                <QueueList />
-              </div>
+              <>
+                <div className="scroll-area -mx-2 min-h-0 flex-1 overflow-y-auto pb-6"><QueueList /></div>
+                <div className="z-queue-player"><Scrubber touch/><Transport big minimal discPx={52}/></div>
+              </>
             ) : (
-              <div className="scroll-area flex min-h-0 flex-1 flex-col justify-between gap-2 overflow-y-auto pb-[calc(12px+env(safe-area-inset-bottom))] landscape:flex-row landscape:items-center landscape:gap-4 landscape:overflow-hidden landscape:pb-2">
+              <div className="z-deck scroll-area flex min-h-0 flex-1 flex-col justify-between gap-2 overflow-y-auto pb-[calc(12px+env(safe-area-inset-bottom))] landscape:flex-row landscape:items-center landscape:gap-4 landscape:overflow-hidden landscape:pb-2">
                 <div className="flex shrink-0 touch-none justify-center landscape:w-[42%] landscape:max-w-[420px]" onPointerDown={(e) => drag.start(e)}>
                   <Stage
                     track={track}

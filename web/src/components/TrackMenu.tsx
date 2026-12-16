@@ -1,3 +1,5 @@
+import { artistPath } from "./ArtistLinks";
+import { useNavigate } from "react-router";
 import {
   ArrowSquareOutIcon,
   HeartIcon,
@@ -38,6 +40,7 @@ function Item({ icon, children, onClick, danger }: { icon: ReactNode; children: 
 }
 
 export function TrackMenu() {
+  const navigate=useNavigate();
   const menu = useUi((s) => s.menu);
   const close = useUi((s) => s.closeMenu);
   const openAddToPlaylist = useUi((s) => s.openAddToPlaylist);
@@ -77,6 +80,7 @@ export function TrackMenu() {
       <Item icon={<PlayIcon size={18} />} onClick={run(() => usePlayer.getState().playTrack(menu.track))}>
         {t.trackMenu.playNow}
       </Item>
+      {menu.track.artist && <Item icon={<ArrowSquareOutIcon size={18}/>} onClick={run(()=>navigate(artistPath(menu.track.artist),{replace:location.hash==="#now-playing"}))}>View Artist</Item>}
       <Item icon={<QueueIcon size={18} />} onClick={run(() => usePlayer.getState().playNext(menu.track))}>
         {t.trackMenu.playNext}
       </Item>
