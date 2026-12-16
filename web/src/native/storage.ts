@@ -9,7 +9,11 @@ async function readText(path: string): Promise<string | null> {
   try {
     const { data } = await Filesystem.readFile({ path, ...where });
     return typeof data === "string" ? data : await data.text();
-  } catch {
+  } catch (error) {
+    // Missing is normal on first launch. An unreadable library must not be
+    // treated as empty and overwritten by the next history update.
+    const listing = await Filesystem.readdir({ path: "", directory: Directory.Data });
+    if (listing.files.some(file => file.name === path)) throw error;
     return null;
   }
 }

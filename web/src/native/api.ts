@@ -40,6 +40,7 @@ async function call<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     return result;
   } catch (e) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     if (e instanceof HttpError) throw new ApiError(e.status, tr(getLang(), e.text), e.code);
     if (e instanceof ApiError || (e as Error).name === "AbortError") throw e;
     throw new ApiError(500, (e as Error).message || getT().player.serverDown);
