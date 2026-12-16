@@ -40,6 +40,22 @@ probe = r'''
         #endif
 '''
 if sys.argv[1]=='prepare':
+    native=controller.with_name("MusikeAudio.swift")
+    text=native.read_text()
+    text=text.replace("        switch command {",r'        traceTest("cmd: " + command)'+"\n        switch command {")
+    text=text.replace("        guard JSONSerialization.isValidJSONObject",r'        traceTest("event: " + event)'+"\n        guard JSONSerialization.isValidJSONObject")
+    text=text.replace("    private func play() {",r'''    private func traceTest(_ msg: String) {
+        guard CommandLine.arguments.contains("-toneTest") else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("native.log")
+            var lines = (try? String(contentsOf: path, encoding: .utf8)) ?? ""
+            lines += msg + " rate=\(self.player?.rate ?? -1) status=\(self.item?.status.rawValue ?? -1) pos=\(self.player?.currentTime().seconds ?? -1)\n"
+            try? lines.write(to: path, atomically: true, encoding: .utf8)
+        }
+    }
+    private func play() {''')
+    native.write_text(text)
     code=controller.read_text()
     marker='        applyPreviewState()'
     assert code.count(marker)==1
@@ -73,7 +89,7 @@ for family in ['iPhone','iPad']:
         with wave.open(str(docs/'tone.wav'),'wb') as f:
             f.setparams((1,2,44100,0,'NONE','NONE'))
             f.writeframes(b''.join(struct.pack('<h',int(900*math.sin(2*math.pi*440*i/44100))) for i in range(44100))*30)
-        for screen in ['home','new','library','search','audio']:
+        for screen in ['audio','home','new','library','search']:
             name=family+'-'+screen
             route='/' if screen in ('home','audio') else '/'+screen
             args=[] if route=='/' else ['-previewRoute='+route]
@@ -94,6 +110,8 @@ for family in ['iPhone','iPad']:
             check(r.get('route')==route and r.get('text',0)>0,name+' rendered')
             check(r.get('main',0)>240 and r['left']>=-1 and r['right']<=r['width']+1 and r['overflow']<=2,name+' bounds')
             if screen=='audio':
+                trace=docs/'native.log'
+                print(trace.read_text() if trace.exists() else 'No native trace',flush=True)
                 a=r.get('audio',{})
                 p=a.get('positions',[])
                 check('error' not in a.get('events',[]) and any(0<x<5 for x in p) and any(10<=x<15 for x in p),name+' play and seek')
