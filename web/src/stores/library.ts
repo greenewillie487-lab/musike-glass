@@ -1,3 +1,4 @@
+import {forgetPlaylist,countPlay,byOrder, noteAdded, usePersonal} from "./personal";
 import { create } from "zustand";
 import { getT } from "../i18n";
 import { api } from "../lib/api";
@@ -18,7 +19,10 @@ interface LibraryState extends Library {
   removeFromPlaylist: (id: string, trackId: string) => Promise<void>;
 }
 
-const replacePlaylist = (list: Playlist[], p: Playlist) => list.map((x) => (x.id === p.id ? p : x));
+function ordered(p:Playlist){
+  return {...p,tracks:byOrder(p.tracks,usePersonal.getState().order[p.id])};
+}
+const replacePlaylist = (list: Playlist[], p: Playlist) => list.map((x) => (x.id === p.id ? ordered(p) : x));
 
 export const useLibrary = create<LibraryState>((set, get) => ({
   favorites: [],
@@ -30,7 +34,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     set({ status: "loading" });
     try {
       const lib = await api.library();
-      set({ ...lib, status: "ready" });
+      set({ ...lib, playlists:(lib.playlists??[]).map(ordered), status: "ready" });
     } catch {
       set({ status: "error" });
     }
@@ -46,6 +50,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     try {
       const { favorites } = on ? await api.addFavorite(track) : await api.removeFavorite(track.id);
       set({ favorites });
+      if(on)noteAdded([track]);
       toast(on ? getT().toasts.addedFavorite : getT().toasts.removedFavorite);
     } catch (e) {
       set({ favorites: prev });
@@ -61,6 +66,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     try {
       const { favorites } = await api.addFavorites(fresh);
       set({ favorites });
+      noteAdded(fresh);
       toast(fresh.length === 1 ? getT().toasts.addedFavorite : getT().toasts.addedFavorites(fresh.length));
     } catch (e) {
       set({ favorites: prev });
@@ -69,6 +75,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   },
 
   recordPlay: (track) => {
+    countPlay(track);
     set((s) => ({ history: [track, ...s.history.filter((t) => t.id !== track.id)].slice(0, 60) }));
     api.pushHistory(track).catch(() => {});
   },
@@ -77,6 +84,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     try {
       const p = await api.createPlaylist(name, tracks);
       set((s) => ({ playlists: [p, ...s.playlists] }));
+      noteAdded(p.tracks);
       toast(getT().toasts.playlistCreated(p.name));
       return p;
     } catch (e) {
@@ -99,6 +107,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     set({ playlists: prev.filter((p) => p.id !== id) });
     try {
       await api.deletePlaylist(id);
+      forgetPlaylist(id);
       toast(getT().toasts.playlistDeleted);
     } catch (e) {
       set({ playlists: prev });
@@ -112,6 +121,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       const p = await api.addToPlaylist(id, tracks);
       set((s) => ({ playlists: replacePlaylist(s.playlists, p) }));
       const added = p.tracks.length - before;
+      if(added>0)noteAdded(p.tracks.slice(-added));
       const t = getT();
       if (!Array.isArray(tracks) || added === 1) toast(t.toasts.addedTo(p.name));
       else toast(added ? t.toasts.addedManyTo(added, p.name) : t.toasts.allAlreadyIn(p.name));
