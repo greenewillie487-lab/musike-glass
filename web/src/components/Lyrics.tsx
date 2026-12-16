@@ -66,19 +66,29 @@ export function Lyrics({ track }: { track: Track }) {
   // A music video can have an intro/edit different from the album recording. Don't pretend it is synced.
   const synced = lines.length > 0 && mediaKind !== "video";
   const active = activeLineAt(lines, position + offset);
-  const center = () => {
+  const center = (instant=false) => {
     const node = list.current?.querySelector<HTMLElement>(`[data-line="${Math.max(0, active)}"]`);
     const scroller = viewport.current;
     if (node && scroller) scroller.scrollTo({
       top: node.offsetTop - scroller.clientHeight * 0.32,
-      behavior: reduce ? "instant" : "smooth",
+      behavior: reduce || instant ? "instant" : "smooth",
     });
   };
 
   useLayoutEffect(() => {
     if (!synced || !following) return;
     center();
-    const observer = new ResizeObserver(center);
+    // Follow the moving viewport during a controls transition without starting
+    // a fresh smooth scroll on every frame or interrupting normal line changes.
+    let height=viewport.current?.clientHeight;
+    let width=viewport.current?.clientWidth;
+    const observer = new ResizeObserver(()=>{
+      const el=viewport.current;
+      if(!el || (height===el.clientHeight && width===el.clientWidth))return;
+      height=el.clientHeight;
+      width=el.clientWidth;
+      center(true);
+    });
     if (viewport.current) observer.observe(viewport.current);
     return () => observer.disconnect();
   }, [active, synced, following, reduce, lines]);
@@ -129,10 +139,12 @@ export function Lyrics({ track }: { track: Track }) {
         </div>
       ) : (
         <>
+          <div className="lyric-fold"><div className="lyric-fold-inner">
           <div className="lyrics-caption">
             <span>{synced ? t.live : mediaKind === "video" && lines.length ? t.video : t.plain}</span>
             {synced && <button aria-expanded={adjusting} onClick={() => setAdjusting(!adjusting)}>{t.timing}</button>}
           </div>
+          </div></div>
           {adjusting && synced && (
             <div className="lyrics-timing" role="group" aria-label={t.timing}>
               <button aria-label={t.later} disabled={offset <= -10} onClick={() => setOffset((n) => Math.max(-10, n - 0.5))}>−</button>
@@ -147,9 +159,8 @@ export function Lyrics({ track }: { track: Track }) {
             tabIndex={0}
             aria-label={synced ? t.seekHint : t.title}
             onWheel={browse}
-            onTouchStart={browse}
             onTouchMove={browse}
-            onPointerDown={browse}
+            onPointerMove={e=>{if(e.buttons===1 && e.pointerType==="mouse")browse()}}
             onKeyDown={(e) => { if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", "Tab"].includes(e.key)) browse(); }}
           >
             <div ref={list} className="lyrics-lines">
