@@ -96,7 +96,20 @@ interface Saved {
 
 function readSaved(): Partial<Saved> {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Saved>;
+    const data = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Saved>;
+    if (!Array.isArray(data?.queue) || data.queue.some(t => !t || typeof t.id !== "string")) return {};
+    if (!Number.isInteger(data.index) || (data.index ?? 0) < 0 || (data.index ?? 0) >= data.queue.length) data.index = 0;
+    // JSON loses object identity. Match one occurrence at a time, including repeats.
+    if (data.shuffle && Array.isArray(data.original)) {
+      const remaining = data.queue.slice();
+      const order: Track[] = [];
+      for (const item of data.original) {
+        const at = remaining.findIndex(t => t.id === item?.id);
+        if (at >= 0) order.push(...remaining.splice(at, 1));
+      }
+      data.original = order.concat(remaining);
+    } else data.original = null;
+    return data;
   } catch {
     return {};
   }
@@ -152,13 +165,13 @@ export const usePlayer = create<PlayerState>((set, get) => {
     });
   }
 
-  function load(index: number, opts: { autoplay?: boolean; startAt?: number; fade?: number; source?: string } = {}) {
+  function load(index: number, opts: { autoplay?: boolean; startAt?: number; fade?: number; source?: string; clipChecked?: boolean } = {}) {
     const s = get();
     const track = s.queue[index];
     if (!track) return;
 
     // Video mode on a song: find its music video first, then load whichever fits.
-    if (needsClipLookup(track, s.preferVideo)) {
+    if (!opts.clipChecked && needsClipLookup(track, s.preferVideo)) {
       const mine = ++token;
       set({
         index,
@@ -169,9 +182,11 @@ export const usePlayer = create<PlayerState>((set, get) => {
         duration: track.duration,
         buffered: 0,
       });
-      activeMedia()?.pause();
+      const previous = activeMedia();
+      loaded = null;
+      previous?.pause();
       setMetadata(track);
-      void lookupClip(track).then(() => mine === token && load(index, opts));
+      void lookupClip(track).then(() => mine === token && load(get().index, { ...opts, clipChecked: true }));
       return;
     }
 
@@ -253,7 +268,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     if (media !== audio || !nativeAudio.prime || !Number.isFinite(media.duration)) return;
     const s = get(), next = s.queue[s.index + 1];
     const left = media.duration - media.currentTime;
-    if (left > 20 || left <= 0 || !next || s.repeat === "one" || s.status !== "playing") return;
+    if (s.preferVideo || left > 20 || left <= 0 || !next || s.repeat === "one" || s.status !== "playing") return;
     if (primed?.generation !== token || primed.track !== next) {
       const entry = {generation:token, track:next, url:""};
       primed = entry;
@@ -473,7 +488,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
       if (i < 0 || i >= s.queue.length) return;
       const removed = s.queue[i];
       const queue = s.queue.filter((_, j) => j !== i);
-      const original = s.original?.filter((t) => t !== removed) ?? null;
+      const original = s.original?.slice() ?? null;
+      const originalIndex = original?.indexOf(removed) ?? -1;
+      if (original && originalIndex >= 0) original.splice(originalIndex, 1);
       if (i < s.index) return set({ queue, original, index: s.index - 1 });
       if (i > s.index) return set({ queue, original });
       // Removing the current track: move on to whatever takes its place.
@@ -723,8 +740,11 @@ if ("mediaSession" in navigator) {
       /* action not supported */
     }
   }
-  const restored = selectCurrent(usePlayer.getState());
-  if (restored) setMetadata(restored);
+}
+const restored = selectCurrent(usePlayer.getState());
+if (restored) {
+  setMetadata(restored);
+  syncPositionState();
 }
 
 /** The player's status line in the current language, or null when there is nothing to say. */
