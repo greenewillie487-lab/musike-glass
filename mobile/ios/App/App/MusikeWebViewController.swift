@@ -1,3 +1,5 @@
+import PhotosUI
+import ImageIO
 import Capacitor
 import UIKit
 import WebKit
@@ -25,6 +27,50 @@ private final class AppearanceHandler: NSObject, WKScriptMessageHandler {
                                didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let mode = body["mode"] as? String else { return }
         controller?.setAppearance(mode)
+    }
+}
+
+/// PHPicker grants access only to the image selected by the user.
+private final class ProfilePicker: NSObject, WKScriptMessageHandler, PHPickerViewControllerDelegate {
+    weak var controller: MusikeWebViewController?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let controller,
+              controller.presentedViewController == nil else { return }
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        controller.present(picker, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider else { return }
+        notify("loading")
+        provider.loadFileRepresentation(forTypeIdentifier: "public.image") { [weak self] url, _ in
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1280
+            ]
+            guard let url, let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let bitmap = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary),
+                  let jpeg = UIImage(cgImage: bitmap).jpegData(compressionQuality: 0.92) else {
+                self?.notify("error")
+                return
+            }
+            self?.notify("data:image/jpeg;base64," + jpeg.base64EncodedString())
+        }
+    }
+
+    private func notify(_ value: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.controller?.webView?.callAsyncJavaScript(
+                "window.dispatchEvent(new CustomEvent('zidon-profile', {detail: photo}))",
+                arguments: ["photo": value], in: nil, in: .page, completionHandler: nil)
+        }
     }
 }
 
@@ -184,6 +230,9 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         NativeGlass.shared.host = self
+        let profilePicker = ProfilePicker()
+        profilePicker.controller = self
+        webView?.configuration.userContentController.add(profilePicker, name: "zidonProfile")
         bridge?.registerPluginInstance(GlassPlayerPlugin())
 
         webView?.configuration.userContentController.add(playback, name: "musikeMedia")
