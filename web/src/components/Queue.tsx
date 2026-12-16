@@ -1,3 +1,6 @@
+import type {Playlist} from "../lib/types";
+import {useLibrary} from "../stores/library";
+import {orderPlaylist} from "../stores/personal";
 import { useEffect, useRef, type PointerEvent } from "react";
 import { ArtistLinks } from "./ArtistLinks";
 import { QueueIcon, XIcon } from "@phosphor-icons/react";
@@ -15,10 +18,12 @@ function moveUpcoming<T>(list: T[], index: number, from: number, to: number) {
   return result;
 }
 
-export function QueueList({ compact = false }: { compact?: boolean }) {
+export function QueueList({ compact = false, playlist }: { playlist?: Playlist; compact?: boolean }) {
   const t = useT();
-  const queue = usePlayer((s) => s.queue);
-  const index = usePlayer((s) => s.index);
+  const playingQueue = usePlayer((s) => s.queue);
+  const queue=playlist?.tracks ?? playingQueue;
+  const playingIndex = usePlayer((s) => s.index);
+  const index=playlist?-1:playingIndex;
   const live = usePlayer((s) => s.status === "playing" || s.status === "loading");
   const jumpTo = usePlayer((s) => s.jumpTo);
   const removeAt = usePlayer((s) => s.removeAt);
@@ -33,6 +38,15 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
   useEffect(() => () => gesture.current?.finish(false), [queue,index]);
 
   function move(from:number, to:number) {
+    if(playlist){
+      const state=useLibrary.getState();
+      if(!state.playlists.includes(playlist))return;
+      const tracks=moveUpcoming(queue,-1,from,to);
+      if(tracks!==queue && orderPlaylist(playlist.id,tracks)){
+        useLibrary.setState({playlists:state.playlists.map(p=>p===playlist?{...p,tracks}:p)});
+      }
+      return;
+    }
     const latest = usePlayer.getState();
     if (latest.queue !== queue || latest.index !== index) return;
     const next = moveUpcoming(queue,index,from,to);
@@ -92,7 +106,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
     }};
   }
 
-  if (!current) {
+  if (!current && !playlist) {
     return (
       <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
         <span className="grid size-14 place-items-center rounded-[14px] bg-surface-3 text-fg-3">
@@ -108,7 +122,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
     const track = queue[i];
     return (
       <li key={`${track.id}-${i}`} className="group relative flex items-center gap-1 sm:gap-3 rounded-xl px-2 py-1.5 hover:bg-surface-3">
-        <button type="button" onClick={() => jumpTo(i)} className="absolute inset-0 rounded-xl" aria-label={t.common.playX(track.title)} />
+        <button type="button" onClick={() => playlist?usePlayer.getState().playList(queue,i):jumpTo(i)} className="absolute inset-0 rounded-xl" aria-label={t.common.playX(track.title)} />
         <Artwork src={track.thumb} className="pointer-events-none size-10 rounded-[8px]" />
         <div className="pointer-events-none min-w-0 flex-1">
           <p className={cn("truncate text-sm font-medium", isCurrent ? "text-accent-text" : "text-fg")}>{track.title}</p>
@@ -121,7 +135,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
             <span className="pointer-events-none font-mono text-xs text-fg-3 tabular-nums max-[360px]:hidden">
               {track.duration ? formatTime(track.duration) : ""}
             </span>
-            <button
+            {!playlist && <button
               type="button"
               onClick={() => removeAt(i)}
               aria-label={t.queue.removeX(track.title)}
@@ -129,7 +143,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
               className="relative z-10 grid size-10 place-items-center rounded-full text-fg-2 hover:bg-surface-4 hover:text-fg group-hover:grid max-md:grid"
             >
               <XIcon size={16} />
-            </button>
+            </button>}
             {upcoming.length>1 && <button type="button" aria-label={"Reorder "+track.title}
               className="relative z-10 grid size-11 shrink-0 touch-none cursor-grab place-items-center text-fg-2 active:cursor-grabbing"
               onPointerDown={e=>begin(e,i)}
@@ -161,6 +175,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
     );
   };
 
+  if(playlist)return <div className="z-queue select-none"><ul>{queue.map((_,i)=>row(i,false))}</ul></div>;
   return (
     <div style={{WebkitUserSelect:"none",userSelect:"none",WebkitTouchCallout:"none"} as React.CSSProperties} className={cn("z-queue select-none flex flex-col gap-4", compact ? "" : "pb-4")}>
       <section>

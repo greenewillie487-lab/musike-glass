@@ -1,3 +1,5 @@
+import {download,offlineAvailable,saveSong,useBusy,usePersonal} from "../stores/personal";
+import {DownloadSimpleIcon,PlusIcon,CheckIcon} from "@phosphor-icons/react";
 import { artistPath } from "./ArtistLinks";
 import { useNavigate } from "react-router";
 import {
@@ -42,6 +44,9 @@ function Item({ icon, children, onClick, danger }: { icon: ReactNode; children: 
 export function TrackMenu() {
   const navigate=useNavigate();
   const menu = useUi((s) => s.menu);
+  const saved=usePersonal(s=>s.songs.some(t=>t.id===menu?.track.id));
+  const downloaded=usePersonal(s=>s.downloads.some(t=>t.id===menu?.track.id));
+  const busy=useBusy(s=>s.ids.includes(menu?.track.id??""));
   const close = useUi((s) => s.closeMenu);
   const openAddToPlaylist = useUi((s) => s.openAddToPlaylist);
   const isFavorite = useLibrary((s) => (menu ? s.favorites.some((t) => t.id === menu.track.id) : false));
@@ -76,7 +81,13 @@ export function TrackMenu() {
   };
 
   const content = menu && (
-    <div role="menu" aria-label={t.trackMenu.actionsFor(menu.track.title)} data-escape-closes className="flex flex-col">
+    <div role="menu" aria-label={t.trackMenu.actionsFor(menu.track.title)} data-escape-closes className="flex max-h-[65dvh] flex-col overflow-y-auto">
+      <Item icon={saved?<CheckIcon size={18}/>:<PlusIcon size={18}/>} onClick={run(()=>saveSong(menu.track))}>
+        {saved?"Remove from Saved Songs":"Save to Library"}
+      </Item>
+      {offlineAvailable && <Item icon={<DownloadSimpleIcon size={18}/>} onClick={run(()=>void download(menu.track))}>
+        {busy?"Working...":downloaded?"Remove Download":"Download"}
+      </Item>}
       <Item icon={<PlayIcon size={18} />} onClick={run(() => usePlayer.getState().playTrack(menu.track))}>
         {t.trackMenu.playNow}
       </Item>

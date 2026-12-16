@@ -1,3 +1,5 @@
+import {download,offlineAvailable,useBusy,usePersonal} from "../stores/personal";
+import {CheckIcon} from "@phosphor-icons/react";
 import { ArtistLinks } from "./ArtistLinks";
 import { ClockIcon, DotsThreeIcon, DownloadSimpleIcon, HeartIcon, VideoCameraIcon } from "@phosphor-icons/react";
 import { memo, type MouseEvent } from "react";
@@ -22,6 +24,8 @@ interface RowProps {
 }
 
 const TrackRow = memo(function TrackRow({ track, position, onPlay, playlistId, showAlbum, artistStyle }: RowProps) {
+  const downloaded=usePersonal(s=>artistStyle && s.downloads.some(t=>t.id===track.id));
+  const busy=useBusy(s=>artistStyle && s.ids.includes(track.id));
   const isCurrent = usePlayer((s) => selectCurrent(s)?.id === track.id);
   const isPlaying = usePlayer((s) => s.status === "playing" || s.status === "loading");
   const isFavorite = useLibrary((s) => s.favorites.some((t) => t.id === track.id));
@@ -83,14 +87,11 @@ const TrackRow = memo(function TrackRow({ track, position, onPlay, playlistId, s
       {showAlbum && <p className="pointer-events-none hidden truncate text-sm text-fg-2 lg:block">{track.album ?? ""}</p>}
 
       {artistStyle && (
-        <button
-          type="button"
-          onClick={() => window.open(`https://www.youtube.com/watch?v=${track.id}`, "_blank", "noopener")}
-          aria-label={t.trackMenu.openYoutube}
-          title={t.trackMenu.openYoutube}
-          className="relative z-10 grid size-8 place-items-center rounded-full text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg"
-        >
-          <DownloadSimpleIcon size={18} />
+        <button type="button" disabled={!offlineAvailable||busy}
+          onClick={()=>void download(track)}
+          aria-label={downloaded?"Remove Download":"Download"}
+          className="relative z-10 grid size-10 place-items-center rounded-full text-fg-2 disabled:opacity-50">
+          {busy?"...":downloaded?<CheckIcon size={18}/>:<DownloadSimpleIcon size={18}/>}
         </button>
       )}
 

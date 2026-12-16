@@ -1,14 +1,10 @@
 import { MusicNotesIcon, PlayIcon } from "@phosphor-icons/react";
-import { Link } from "react-router";
+import {useState} from "react";
 import { useT } from "../i18n";
-import { paths } from "../lib/routes";
+
 import type { Track } from "../lib/types";
 import { Artwork } from "./Artwork";
 
-/**
- * Apple-Music-style chart card. There is no chart endpoint in this app: the rows are the
- * listener's own real history, newest first, so nothing on the card is invented.
- */
 export function ChartCard({
   tracks,
   title,
@@ -22,7 +18,8 @@ export function ChartCard({
   onPlay: (track: Track, position: number) => void;
 }) {
   const t = useT();
-  const rows = tracks.slice(0, 10);
+  const [all,setAll]=useState(false);
+  const rows = tracks.slice(0, all?100:10);
   if (!rows.length) return null;
 
   return (
@@ -64,12 +61,11 @@ export function ChartCard({
           ))}
         </ol>
 
-        <Link
-          to={paths.history}
+        <button type="button" hidden={tracks.length<=10} onClick={()=>setAll(!all)}
           className="relative mt-2 inline-flex min-h-9 items-center rounded-full px-3 text-[13px] font-semibold text-white/90 transition-colors hover:bg-white/10 hover:text-white"
         >
-          {t.home.seeAll}
-        </Link>
+          {all?"Show less":t.home.seeAll}
+        </button>
       </div>
     </section>
   );

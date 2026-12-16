@@ -186,6 +186,8 @@ type MediaPicker = HTMLMediaElement & {
 export function AirplayButton({ className, large = false }: { className?: string; large?: boolean }) {
   const toast = useUi((s) => s.toast);
   const open = () => {
+    const audio=(window as Window & {webkit?:{messageHandlers?:{musikeAudio?:{postMessage:(v:object)=>void}}}}).webkit?.messageHandlers?.musikeAudio;
+    if(audio){audio.postMessage({cmd:"airplay"});return}
     const media = document.querySelector<MediaPicker>("audio, video");
     if (media?.webkitShowPlaybackTargetPicker) return media.webkitShowPlaybackTargetPicker();
     if (media?.remote?.prompt) return void media.remote.prompt();
