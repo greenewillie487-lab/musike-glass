@@ -5,8 +5,8 @@ globalThis.window=window;globalThis.webkit=window.webkit;
 function read(file){return stripTypeScriptTypes(fs.readFileSync('web/src/'+file+'.ts','utf8').replace(/^import .*$/gm,'').replace(/^export /gm,'').replace('constructor(private to: number) {}','constructor(to: number) {this.to=to}').replace('constructor(private bridge: Bridge) {','constructor(bridge: Bridge) {').replace('super();','super();this.bridge=bridge;'))}
 const createAudio=new Function(read('lib/audio')+'\nreturn createAudio')();
 document.createElement=()=>Object.assign(new EventTarget(),{setAttribute(){},getAttribute(){return null},pause(){},load(){}});
-let state,resolveSlow,radio,recorded=0;
-const env={window,document,createAudio,localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},create:fn=>{state=fn(v=>Object.assign(state,typeof v==='function'?v(state):v),()=>state);return {getState:()=>state}},streamSource:id=>id==='pending'?new Promise(r=>resolveSlow=r):Promise.resolve('https://test.invalid/'+id),shuffled:a=>a.slice().reverse(),systemMedia:{setTrack:m=>metadata.push(m),setState(){},onAction(){}},capabilities:{video:false,retryOnError:true},setInterval(){},addEventListener(){},api:{radio:()=>new Promise(r=>radio=r),prepare:async()=>{}},getT:()=>({player:{startingRadio:()=>''}}),toast(){},useLibrary:{getState:()=>({recordPlay:()=>recorded++})}};
+let remote,state,resolveSlow,radio,recorded=0;
+const env={window,document,createAudio,localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},create:fn=>{state=fn(v=>Object.assign(state,typeof v==='function'?v(state):v),()=>state);return {getState:()=>state}},streamSource:id=>id==='pending'?new Promise(r=>resolveSlow=r):Promise.resolve('https://test.invalid/'+id),shuffled:a=>a.slice().reverse(),systemMedia:{setTrack:m=>metadata.push(m),setState(){},onAction(fn){remote=fn}},capabilities:{video:false,retryOnError:true},setInterval(){},addEventListener(){},api:{radio:()=>new Promise(r=>radio=r),prepare:async()=>{}},getT:()=>({player:{startingRadio:()=>''}}),toast(){},useLibrary:{getState:()=>({recordPlay:()=>recorded++})}};
 const {persist,audio}=new Function(...Object.keys(env),read('player/player')+'\nreturn {persist,audio} ')(...Object.values(env));
 const tick=()=>new Promise(r=>setImmediate(r)), track=id=>({id,duration:180,kind:'song',title:id}), event=globalThis.__musikeAudioEvent;
 (async()=>{
@@ -22,6 +22,7 @@ const album=['one','two','three'].map(id=>({...track(id),art:'https://test.inval
 state.playList(album,1);await tick();
 assert.equal(metadata.at(-1).thumbnail,album[1].thumb);
 state.toggleShuffle();persist();
+state.seek(42);persist();
 const before=metadata.length;
 const restored=restart();
 restored.toggleShuffle();
@@ -29,6 +30,20 @@ assert.deepEqual(restored.queue.map(t=>t.id),['one','two','three'],'unshuffle af
 assert.equal(restored.index,1);
 assert.equal(metadata.length,before+1,'restore native metadata without browser MediaSession');
 assert.equal(metadata.at(-1).title,'two');
+assert.equal(restored.status,'paused');
+remote('resume');await tick();
+const sendEvent=globalThis.__musikeAudioEvent;
+sendEvent('ready',{duration:180});sendEvent('playing');
+assert.equal(restored.position,42);
+assert(calls.some(c=>c.cmd==='seek' && c.to===42));
+sendEvent('pause');assert.equal(restored.status,'paused');
+remote('toggle');assert.equal(calls.at(-1).cmd,'play');
+sendEvent('playing');remote('resume');assert.equal(restored.status,'playing');
+remote('toggle');assert.equal(restored.status,'paused');
+env.api.library=async()=>({history:[album[0]],favorites:[album[2]]});
+remote('favorites');await tick();assert.equal(restored.queue[0].id,'three');
+console.log('PASS remote toggle after interruption, saved position, resume and favorites');
+
 let lookups=0;
 env.capabilities.video=true;
 env.api.videoFor=async()=>{ if(++lookups===1)throw Error('offline');return null };

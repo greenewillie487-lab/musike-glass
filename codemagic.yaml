@@ -1,6 +1,6 @@
 workflows:
   zidon-device:
-    name: Zidon 1.7.5 unsigned IPA for iPhone and iPad
+    name: Zidon 1.7.6 unsigned IPA for iPhone and iPad
     max_build_duration: 120
     instance_type: mac_mini_m2
     environment:
@@ -15,11 +15,11 @@ workflows:
           set -eu
           node zidon-check.cjs
           node --experimental-strip-types --test web/tests/lyrics.test.ts
-          (cd web && npm pkg set version=1.7.5)
+          (cd web && npm pkg set version=1.7.6)
           PLIST=mobile/ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Zidon" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.7.5" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 10705" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.7.6" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 10706" "$PLIST"
       - name: Install JS dependencies
         script: npx -y pnpm@10.15.0 install --frozen-lockfile
       - name: Build web app from source and sync into native bundle
@@ -65,6 +65,7 @@ workflows:
           cp -R "$APP" "$CM_BUILD_DIR/Payload/"
           cd "$CM_BUILD_DIR"
           test -s Payload/App.app/App
+          find Payload/App.app -iname "*appintents*" -o -iname "*.actionsdata"
           test -s Payload/App.app/public/index.html
           xcrun lipo -verify_arch arm64 Payload/App.app/App
           python3 - <<'PY'
@@ -72,15 +73,15 @@ workflows:
           with open("Payload/App.app/Info.plist","rb") as f:
               p=plistlib.load(f)
           assert p["CFBundleDisplayName"]=="Zidon"
-          assert p["CFBundleShortVersionString"]=="1.7.5"
+          assert p["CFBundleShortVersionString"]=="1.7.6"
           assert set(p["UIDeviceFamily"])=={1,2}
           print(p["CFBundleIdentifier"],p["CFBundleShortVersionString"],p["UIDeviceFamily"])
           PY
-          zip -qr Zidon-1.7.5.ipa Payload
-          unzip -tq Zidon-1.7.5.ipa
-          shasum -a 256 Zidon-1.7.5.ipa
+          zip -qr Zidon-1.7.6.ipa Payload
+          unzip -tq Zidon-1.7.6.ipa
+          shasum -a 256 Zidon-1.7.6.ipa
     artifacts:
-      - $CM_BUILD_DIR/Zidon-1.7.5.ipa
+      - $CM_BUILD_DIR/Zidon-1.7.6.ipa
 
   zidon-verify:
     name: Zidon 1.7 simulator only iOS 27 iPhone and iPad
