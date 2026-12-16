@@ -1,4 +1,4 @@
-import {forgetPlaylist,countPlay,byOrder, noteAdded, usePersonal} from "./personal";
+import {forgetPlaylist,byOrder, noteAdded, usePersonal} from "./personal";
 import { create } from "zustand";
 import { getT } from "../i18n";
 import { api } from "../lib/api";
@@ -75,7 +75,6 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   },
 
   recordPlay: (track) => {
-    countPlay(track);
     set((s) => ({ history: [track, ...s.history.filter((t) => t.id !== track.id)].slice(0, 60) }));
     api.pushHistory(track).catch(() => {});
   },

@@ -4,9 +4,9 @@ import type {ArtistPage, AlbumPage, AlbumCard, Track} from "../lib/types";
 import {toast} from "./ui";
 
 type Following={id:string;name:string;banner:string;releases:AlbumCard[];checked:number};
-interface Personal {pins:string[];plays:{track:Track;count:number}[];songs:Track[]; albums:AlbumPage[]; following:Following[]; downloads:Track[]; order:Record<string,string[]>; added:string[]}
+interface Personal {pins:string[];songs:Track[]; albums:AlbumPage[]; following:Following[]; downloads:Track[]; order:Record<string,string[]>; added:string[]}
 const key="zidon.personal.v1";
-const empty:Personal={pins:[],plays:[],songs:[],albums:[],following:[],downloads:[],order:{},added:[]};
+const empty:Personal={pins:[],songs:[],albums:[],following:[],downloads:[],order:{},added:[]};
 function read():Personal{
   try{return {...empty,...JSON.parse(localStorage.getItem(key)||"{}")}}catch{return empty}
 }
@@ -119,12 +119,6 @@ export async function downloadRelease(id:string){
   toast(n+" of "+album.tracks.length+" songs downloaded",n===album.tracks.length?"info":"error");
 }
 
-export function countPlay(track:Track){
-  const {plays}=usePersonal.getState();
-  const count=(plays.find(p=>p.track.id===track.id)?.count??0)+1;
-  update({plays:[{track,count},...plays.filter(p=>p.track.id!==track.id)].sort((a,b)=>b.count-a.count).slice(0,1000)});
-}
-
 export function togglePin(key:string){
   const {pins}=usePersonal.getState();
   const on=pins.includes(key);
@@ -132,8 +126,8 @@ export function togglePin(key:string){
   if(update({pins:on?pins.filter(k=>k!==key):[key,...pins]}))toast(on?"Unpinned":"Pinned to Library");
 }
 export function portable(){
-  const {songs,albums,following,added,pins,plays}=usePersonal.getState();
-  return {songs,albums,following,added,pins,plays};
+  const {songs,albums,following,added,pins}=usePersonal.getState();
+  return {songs,albums,following,added,pins};
 }
 type Portable=ReturnType<typeof portable>;
 export function restorePersonal(data:Portable|undefined,replace:boolean){
@@ -148,10 +142,9 @@ export function restorePersonal(data:Portable|undefined,replace:boolean){
   const songs=union(old.songs,data.songs.filter(track),t=>t.id);
   const albums=union(old.albums,data.albums.filter(a=>typeof a?.id==="string"&&typeof a.title==="string"&&typeof a.artist==="string"&&Array.isArray(a.tracks)&&a.tracks.every(track)),a=>a.id);
   const following=union(old.following,data.following.filter(a=>typeof a?.id==="string"&&typeof a.name==="string"&&Array.isArray(a.releases)&&a.releases.every(r=>typeof r?.id==="string"&&typeof r.title==="string")),a=>a.id);
-  const plays=union(old.plays,Array.isArray(data.plays)?data.plays.filter(p=>track(p?.track)&&Number.isSafeInteger(p.count)):[],p=>p.track.id).sort((a,b)=>b.count-a.count).slice(0,1000);
   const pins=[...new Set([...old.pins,...strings(data.pins)])].slice(0,9);
   const added=[...new Set([...old.added,...strings(data.added)])].slice(0,3000);
-  if(!update({songs,albums,following,plays,pins,added,order:old.order}))throw Error("Not enough storage for saved music");
+  if(!update({songs,albums,following,pins,added,order:old.order}))throw Error("Not enough storage for saved music");
 }
 
 function withoutPin(key:string){return usePersonal.getState().pins.filter(k=>k!==key)}
