@@ -1,3 +1,4 @@
+import {byOrder,portable,restorePersonal,usePersonal} from "../stores/personal";
 import { getLang, getT, isLang, useI18n } from "../i18n";
 import { usePlayer } from "../player/player";
 import { cleanAppearance, currentAppearance, useAppearance, type Appearance } from "../stores/appearance";
@@ -16,6 +17,7 @@ export interface Backup {
   exportedAt: string;
   app: string;
   library: Library;
+  personal?:ReturnType<typeof portable>;
   settings?: {
     theme?: ThemeMode;
     lang?: string;
@@ -35,7 +37,8 @@ export async function createBackup(): Promise<Backup> {
     version: 1,
     exportedAt: new Date().toISOString(),
     app: `Zidon ${__APP_VERSION__}`,
-    library: { favorites: library.favorites, playlists: library.playlists, history: library.history },
+    personal:portable(),
+    library: { favorites: library.favorites, playlists: library.playlists.map(p=>({...p,tracks:byOrder(p.tracks,usePersonal.getState().order[p.id])})), history: library.history },
     settings: {
       theme: useUi.getState().themeMode,
       lang: getLang(),
@@ -82,6 +85,7 @@ export function summarize(backup: Backup) {
 
 export async function restoreBackup(backup: Backup, mode: "merge" | "replace", applySettings: boolean): Promise<ImportResult> {
   const result = await api.importLibrary(backup, mode);
+  restorePersonal(backup.personal,mode==="replace");
   const s = backup.settings;
   if (applySettings && s) {
     const player = usePlayer.getState();
