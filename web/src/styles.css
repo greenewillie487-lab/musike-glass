@@ -335,3 +335,50 @@ body [contenteditable]:not([contenteditable="false"]) * {
   user-select: text;
 }
 body img, body a { -webkit-user-drag: none; }
+
+.zc{--edge:clamp(18px,4.5vw,34px);container-type:inline-size;padding:env(safe-area-inset-top) var(--edge) 36px;letter-spacing:-.015em}
+.zc header{display:flex;align-items:center;position:sticky;top:0;z-index:12;justify-content:space-between;margin-inline:calc(-1 * var(--edge));padding:9px var(--edge);background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(24px) saturate(170%)}
+.zc header button,.zc header label{height:42px;display:flex;align-items:center;border-radius:32px;background:color-mix(in srgb,var(--surface-1) 65%,transparent);border:1px solid var(--line);box-shadow:0 2px 10px #00000009}
+.zc header button{width:42px;justify-content:center}
+.zc header strong{position:absolute;left:50%;transform:translateX(-50%);font-size:17px;max-width:63%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.zc header:has(label) strong{left:43%;max-width:21%}
+.zc header label{position:relative;max-width:40%}
+.zc header select{appearance:none;padding:0 36px 0 15px;height:100%;width:100%;font-size:16px;font-weight:500;text-overflow:ellipsis}
+.zc header option{background:var(--bg)}
+.zc header label svg{position:absolute;right:12px;pointer-events:none}
+.zc h1{font-size:clamp(34px,4vw,42px);font-weight:750;letter-spacing:-.04em;line-height:1.14;margin:8px 0 26px}
+.zc section{margin-bottom:32px}
+.zc h2 a{display:inline-flex;align-items:center;font-size:21px;font-weight:680;letter-spacing:-.025em;gap:3px;margin-bottom:10px}
+.zc h2 svg,.zc small{color:var(--fg-2)}
+.zc-rail,.zc-grid{display:grid;gap:16px 12px}
+.zc-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding-top:4px}
+.zc-rail{grid-auto-flow:column;grid-auto-columns:clamp(145px,40cqw,203px);overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin-inline:calc(-1 * var(--edge));padding-inline:var(--edge);scroll-padding-inline:var(--edge)}
+.zc-rail::-webkit-scrollbar{display:none}
+.zc-rail>*{scroll-snap-align:start}
+.zc-tile{text-align:left;min-width:0;align-self:start;font-size:13px;line-height:1.3}
+.zc-tile:active,.zc-track:active{opacity:.65}
+.zc-art{display:block;width:100%;aspect-ratio:1;border-radius:8px;object-fit:cover;margin-bottom:7px;box-shadow:0 0 0 .5px var(--line)}
+.zc-videos .zc-art{aspect-ratio:16/9}
+.zc section strong,.zc section small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:450;font-size:inherit}
+.zc section b{display:block;font-weight:650;font-variant-numeric:tabular-nums}
+.zc-rail.zc-songs{grid-template-rows:repeat(3,51px);grid-auto-columns:clamp(250px,82cqw,370px);row-gap:0}
+.zc-grid.zc-songs{grid-template-columns:minmax(0,1fr);row-gap:0}
+.zc-track{display:flex;position:relative;min-width:0;height:51px;font-size:14px;line-height:1.3}
+.zc-track:after{content:"";position:absolute;bottom:0;left:50px;right:0;height:.5px;background:var(--line)}
+.zc-rail .zc-track:nth-child(3n):after{display:none}
+.zc-track button:first-child{display:flex;align-items:center;min-width:0;flex:1;text-align:left}
+.zc-track button:first-child>span:last-child{min-width:0}
+.zc-track button:last-child{width:38px;display:grid;place-items:center;color:var(--fg-2)}
+.zc-track b{min-width:38px;text-align:center}
+@container(min-width:560px){.zc-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.zc-tile{font-size:14px}}
+@container(min-width:730px){.zc-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.zc-grid.zc-songs{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}.zc header:has(label) strong{left:50%}.zc section{margin-bottom:38px}}
+@container(min-width:960px){.zc-grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@container(min-width:1200px){.zc-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+
+[data-theme="light"] .zc{--bg:#fff;--fg-2:#757579;--surface-1:#fff;color:#0a0a0a;background:white;min-height:100%}
+.zc-rail{scrollbar-width:none}
+.zc-rail::-webkit-scrollbar{height:0}
+.zc header label{overflow:hidden}
+.zc header select{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.zc-grid.zc-songs .zc-track{height:56px}
+@media(max-width:360px){.zc header:has(label) strong{left:39%;font-size:15px}.zc header select{font-size:14px;padding-left:10px;padding-right:27px}.zc header label svg{right:7px}}
