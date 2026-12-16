@@ -116,7 +116,15 @@ export const api: MusikeApi = {
 };
 
 /** On the phone, the media element plays YouTube's stream directly: resolved here, no proxy needed. */
-export const streamSource = (id: string): Promise<string> => resolveAudio(id).then((r) => r.url);
+export async function streamSource(id:string):Promise<string>{
+  if (/^[A-Za-z0-9_-]{11}$/.test(id)) {
+    try {
+      const file=await Filesystem.stat({directory:Directory.Data,path:"ZidonOffline/"+id+".m4a"});
+      if(file.size>1024 && file.uri.startsWith("file:"))return file.uri;
+    } catch { /* No local copy. */ }
+  }
+  return (await resolveAudio(id)).url;
+}
 
 export async function explainStreamError(url: string): Promise<{ message: string }> {
   forgetUrl(url);
