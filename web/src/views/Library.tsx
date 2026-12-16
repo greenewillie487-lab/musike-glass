@@ -186,7 +186,7 @@ export default function Library() {
     ...collectAlbums(tracks).filter(a=>!personal.albums.some(b=>a.name===b.title&&a.artist===b.artist))
   ], [tracks,personal.albums]);
   const recentlyAdded=tracks.slice(0,12);
-  const ranked=personal.plays.slice(0,100).map(p=>p.track);
+
   const releases=Array.from(new Map(personal.following.flatMap(a=>a.releases).map(r=>[r.id,r])).values())
     .sort((a,b)=>(parseInt(b.year)||0)-(parseInt(a.year)||0));
 
@@ -281,12 +281,7 @@ export default function Library() {
         </section>
       )}
 
-      <ChartCard
-        tracks={ranked}
-        title={t.library.top100}
-        subtitle="Most played on this device"
-        onPlay={(_track, position) => playList(ranked, position)}
-      />
+      <ChartCard />
 
       <section id="library-playlists" className="scroll-mt-28 pt-8">
         <SectionTitle title={t.library.sectionPlaylists} />

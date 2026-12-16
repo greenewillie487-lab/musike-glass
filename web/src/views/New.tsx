@@ -161,6 +161,7 @@ export default function New() {
           {/* No dedicated nav key exists yet; library.newShort is the shipped "New" string. */}
           <h1 className="truncate text-[34px] leading-none font-bold tracking-tight md:text-[42px]">{t.library.newShort}</h1>
         </div>
+        <Link to="/library/charts" className="ml-auto rounded-full bg-surface-3 px-4 py-2 text-sm font-semibold text-accent-text">Live Charts</Link>
         <Link
           to={paths.search}
           aria-label={t.common.searchMusic}

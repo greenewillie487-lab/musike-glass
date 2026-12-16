@@ -429,7 +429,7 @@ export default function Home() {
           {feature ? <FeatureCard feature={feature} /> : null}
 
           {charts.status === "ok" && charts.data?.topSongs.length ? (
-            <Section title={t.home.topSongs}>
+            <Section title={"Top Songs in the US"} action={<SeeAll to="/library/charts?country=us" />}>
               <Rail>
                 {charts.data.topSongs.slice(0, 16).map((item, i) => (
                   <RecentCard key={`top-${item.name}-${i}`} track={chartTrack(item, i)} onPlay={() => playChart(item)} />
@@ -439,7 +439,7 @@ export default function Home() {
           ) : null}
 
           {charts.status === "ok" && charts.data?.ghanaSongs.length ? (
-            <Section title={t.home.topSongsGh}>
+            <Section title={t.home.topSongsGh} action={<SeeAll to="/library/charts?country=gh" />}>
               <Rail>
                 {charts.data.ghanaSongs.slice(0, 16).map((item, i) => (
                   <RecentCard key={`gh-${item.name}-${i}`} track={chartTrack(item, i)} onPlay={() => playChart(item)} />
@@ -449,7 +449,7 @@ export default function Home() {
           ) : null}
 
           {charts.status === "ok" && charts.data?.nigeriaSongs.length ? (
-            <Section title={t.home.topSongsNg}>
+            <Section title={t.home.topSongsNg} action={<SeeAll to="/library/charts?country=ng" />}>
               <Rail>
                 {charts.data.nigeriaSongs.slice(0, 16).map((item, i) => (
                   <RecentCard key={`ng-${item.name}-${i}`} track={chartTrack(item, i)} onPlay={() => playChart(item)} />
@@ -459,7 +459,7 @@ export default function Home() {
           ) : null}
 
           {charts.status === "ok" && charts.data?.topAlbums.length ? (
-            <Section title={t.home.topAlbums}>
+            <Section title={"Top Albums in the US"} action={<SeeAll to="/library/charts?country=us&kind=albums" />}>
               <Rail>
                 {charts.data.topAlbums.slice(0, 16).map((item, i) => (
                   <RecentCard
