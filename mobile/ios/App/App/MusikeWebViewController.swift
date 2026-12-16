@@ -236,8 +236,6 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
 
     private let activeColor = UIColor(red: 0.98, green: 0.14, blue: 0.24, alpha: 1.0)
     private var currentPath = "/"
-    private var artworkURL = ""
-    private var artworkTask: URLSessionDataTask?
 
     private let routes = ["/", "/new", "/library", "/search"]
 
@@ -766,7 +764,6 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
             if !enabled {
                 self.miniTitle.text = "Not Playing"
                 self.miniArtist.text = ""
-                self.artworkURL = ""
                 self.setIdleArtwork(true)
                 self.setProgress(0)
             }
@@ -775,14 +772,15 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
 
     func setTrack(title: String?, artist: String?, artwork link: String?, duration: Double) {
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let name = (title?.isEmpty == false ? title : "Not Playing") ?? "Not Playing"
-            self.miniTitle.text = name
-            self.miniArtist.text = (artist?.isEmpty == false ? artist : nil)
-            self.setProgress(0)
-            self.setIdleArtwork(true)
-            self.loadArtwork(link)
+            self?.updateMiniTitle(title: title, artist: artist)
+            self?.playback.loadArtwork(link, thumbnail: nil)
         }
+    }
+
+    func updateMiniTitle(title: String?, artist: String?) {
+        miniTitle.text = (title?.isEmpty == false ? title : nil) ?? "Not Playing"
+        miniArtist.text = artist?.isEmpty == false ? artist : nil
+        setProgress(0)
     }
 
     func setPlaying(playing: Bool, progress: Double) {
@@ -808,18 +806,9 @@ final class MusikeWebViewController: CAPBridgeViewController, UITabBarDelegate, 
         progressBar.superview?.layoutIfNeeded()
     }
 
-    private func loadArtwork(_ link: String?) {
-        guard let link, !link.isEmpty, link != artworkURL, let url = URL(string: link), url.scheme == "https" else { return }
-        artworkURL = link
-        artworkTask?.cancel()
-        artworkTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let self, let data, let image = UIImage(data: data), link == self.artworkURL else { return }
-            DispatchQueue.main.async {
-                self.miniArtwork.image = image
-                self.setIdleArtwork(false)
-            }
-        }
-        artworkTask?.resume()
+    func setMiniCover(_ image: UIImage?) {
+        setIdleArtwork(image == nil)
+        miniArtwork.image = image
     }
 
     @objc private func miniPanned(_ gesture: UIPanGestureRecognizer) {

@@ -14,12 +14,17 @@ final class MusikePlayback: NSObject, WKScriptMessageHandler {
     /// The view controller owns the on-screen miniplayer; the web's track/state messages drive it through here.
     weak var host: MusikeWebViewController?
     private var nowPlaying: [String: Any] = [:]
-    private var artworks: [String: MPMediaItemArtwork] = [:]
-    private var artworkURL = ""
-    private var artworkTask: URLSessionDataTask?
+    private let covers = NSCache<NSURL, UIImage>()
+    private var sources: [URL] = []
+    private var tasks: [URL: URLSessionDataTask] = [:]
+    private var generation = 0
+    private var displayed: URL?
+    private var currentImage: UIImage?
 
     override init() {
         super.init()
+        covers.countLimit = 16
+        covers.totalCostLimit = 24 * 1024 * 1024
         let session = AVAudioSession.sharedInstance()
         // Playback: the music keeps going with the screen off. Activating it happens when something plays, so the
         // app doesn't take the audio away from whatever the user was listening to before opening Musike.
@@ -91,10 +96,8 @@ final class MusikePlayback: NSObject, WKScriptMessageHandler {
         nowPlaying[MPMediaItemPropertyAlbumTitle] = body["album"] as? String ?? ""
         nowPlaying[MPNowPlayingInfoPropertyElapsedPlaybackTime] = number(body["position"])
         if number(body["duration"]) > 0 { nowPlaying[MPMediaItemPropertyPlaybackDuration] = number(body["duration"]) }
-        publish()
-        if let link = body["artwork"] as? String { loadArtwork(link) }
-        host?.setTrack(title: body["title"] as? String, artist: body["artist"] as? String,
-                       artwork: body["artwork"] as? String, duration: number(body["duration"]))
+        loadArtwork(body["artwork"] as? String, thumbnail: body["thumbnail"] as? String)
+        host?.updateMiniTitle(title: body["title"] as? String, artist: body["artist"] as? String)
     }
 
     private func setState(_ body: [String: Any]) {
@@ -121,25 +124,69 @@ final class MusikePlayback: NSObject, WKScriptMessageHandler {
 
     // MARK: - Artwork
 
-    private func loadArtwork(_ link: String) {
-        guard link != artworkURL, let url = URL(string: link), url.scheme == "https" else { return }
-        artworkURL = link
-        if let cached = artworks[link] {
-            nowPlaying[MPMediaItemPropertyArtwork] = cached
-            publish()
-            return
+    // One request per size serves both the mini player and the lock screen.
+    // All state, including the final stale-result check, lives on the main queue.
+    func loadArtwork(_ link: String?, thumbnail: String?) {
+        var urls: [URL] = []
+        for value in [link, thumbnail] {
+            if let value, let url = URL(string: value), url.scheme == "https",
+               url.host != nil, !urls.contains(url) { urls.append(url) }
         }
-        artworkTask?.cancel()
-        artworkTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let self, let data, let image = UIImage(data: data), link == self.artworkURL else { return }
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        if sources != urls {
+            generation += 1
+            tasks.values.forEach { $0.cancel() }
+            tasks.removeAll()
+            sources = urls
+            displayed = nil
+            currentImage = nil
+        }
+        if let image = currentImage, let url = displayed {
+            show(image, from: url)
+        } else if let url = urls.first(where: { covers.object(forKey: $0 as NSURL) != nil }),
+                  let image = covers.object(forKey: url as NSURL) {
+            show(image, from: url)
+        } else {
+            host?.setMiniCover(nil)
+            nowPlaying.removeValue(forKey: MPMediaItemPropertyArtwork)
+            publish()
+        }
+        guard displayed != urls.first else { return }
+        for url in urls where displayed != url && tasks[url] == nil {
+            fetch(url, generation, retry: true)
+        }
+    }
+
+    private func show(_ image: UIImage, from url: URL) {
+        displayed = url
+        currentImage = image
+        host?.setMiniCover(image)
+        nowPlaying[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        publish()
+    }
+
+    private func fetch(_ url: URL, _ ticket: Int, retry: Bool) {
+        let request = URLRequest(url: url, timeoutInterval: 8)
+        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let image = (200..<300).contains(status) ? data.flatMap { UIImage(data: $0) } : nil
             DispatchQueue.main.async {
-                if self.artworks.count > 8 { self.artworks.removeAll() }
-                self.artworks[link] = artwork
-                self.nowPlaying[MPMediaItemPropertyArtwork] = artwork
-                self.publish()
+                guard let self, self.generation == ticket else { return }
+                self.tasks[url] = nil
+                guard self.displayed != self.sources.first else { return }
+                if let image {
+                    let cost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
+                    self.covers.setObject(image, forKey: url as NSURL, cost: cost)
+                    self.show(image, from: url)
+                } else if retry && (status == 0 || status >= 500 || status == 408) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                        guard let self, self.generation == ticket, self.tasks[url] == nil,
+                              self.displayed != self.sources.first, self.displayed != url else { return }
+                        self.fetch(url, ticket, retry: false)
+                    }
+                }
             }
         }
-        artworkTask?.resume()
+        tasks[url] = task
+        task.resume()
     }
 }
