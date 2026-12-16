@@ -62,7 +62,7 @@ export interface Prepared {
 export interface SystemMedia {
   setTrack(track: { title: string; artist: string; album: string; artwork: string; thumbnail?: string }): void;
   setState(state: { playing: boolean; position: number; duration: number }): void;
-  onAction(handler: (action: "play" | "pause" | "next" | "previous" | "seek", position?: number) => void): void;
+  onAction(handler: (action: "toggle" | "resume" | "favorites" | "play" | "pause" | "next" | "previous" | "seek", position?: number) => void): void;
 }
 
 export interface MusikeApi {
