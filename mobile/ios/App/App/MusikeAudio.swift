@@ -19,6 +19,24 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
     private var knownDuration: Double?
     /// Set once the real end was reported, so a padded stream doesn't end a second time.
     private var ended = false
+    private var sleepWork: DispatchWorkItem?
+    private var playbackObservation: NSKeyValueObservation?
+    private var muted = false
+
+    private func scheduleSleep(_ deadline: Double) {
+        sleepWork?.cancel()
+        sleepWork = nil
+        guard deadline.isFinite, deadline > 0 else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.interruptedWhilePlaying = false
+            self.finishRamp()
+            self.player?.pause()
+            self.emit("sleep")
+        }
+        sleepWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline / 1000 - Date().timeIntervalSince1970), execute: work)
+    }
     private var ticker: Any?
     private var statusObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
@@ -52,6 +70,7 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
+            finishRamp()
             interruptedWhilePlaying = (player?.rate ?? 0) > 0
             if interruptedWhilePlaying {
                 player?.pause()
@@ -62,8 +81,8 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
             // interruption caught us playing, pick up exactly where we were — like Apple Music.
             if interruptedWhilePlaying {
                 interruptedWhilePlaying = false
-                player?.play()
-                emit("playing")
+                let flags = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                if AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume) { play() }
             }
         @unknown default:
             break
@@ -97,19 +116,33 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
         else { return }
 
         switch command {
+        case "sleep":
+            scheduleSleep(body["until"] as? Double ?? 0)
+        case "prime":
+            guard let link = body["url"] as? String, let url = URL(string: link),
+                  url.scheme == "https" else { return }
+            let next = makeItem(url)
+            next.preferredForwardBufferDuration = 8
+            preparedLink = link
+            prepared = AVPlayer(playerItem: next)
         case "load":
-            load(body["url"] as? String ?? "", startAt: body["startAt"] as? Double ?? 0)
+            load(body["url"] as? String ?? "", startAt: body["startAt"] as? Double ?? 0, fade: body["fade"] as? Double ?? 0)
         case "play":
             play()
         case "pause":
+            finishRamp()
+            interruptedWhilePlaying = false
             player?.pause()
         case "seek":
+            finishRamp()
             seek(body["to"] as? Double ?? 0)
         case "volume":
             // The app slider and the hardware buttons are the same system volume on iOS.
             setSystemVolume(Float(body["value"] as? Double ?? 1))
         case "muted":
-            player?.isMuted = body["value"] as? Bool ?? false
+            muted = body["value"] as? Bool ?? false
+            player?.isMuted = muted
+            outgoing?.isMuted = muted
         default:
             break
         }
@@ -117,30 +150,78 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
 
     // MARK: - Playback
 
-    private func load(_ link: String, startAt: Double) {
-        tearDown()
-        guard let url = URL(string: link), !link.isEmpty else {
-            emit("error", ["message": "No stream"])
-            return
-        }
+    private var prepared: AVPlayer?
+    private var preparedLink: String?
+    private var outgoing: AVPlayer?
+    private var ramp: Timer?
+
+    private func makeItem(_ url: URL) -> AVPlayerItem {
         let asset = AVURLAsset(url: url, options: [
             "AVURLAssetHTTPHeaderFieldsKey": [
                 "User-Agent": "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
             ],
         ])
         let newItem = AVPlayerItem(asset: asset)
+        return newItem
+    }
+
+    private func finishRamp() {
+        ramp?.invalidate()
+        ramp = nil
+        outgoing?.pause()
+        outgoing = nil
+        player?.volume = 1
+    }
+
+    private func beginRamp(_ seconds: Double) {
+        guard let outgoing, let player else { return }
+        player.volume = 0
+        let start = ProcessInfo.processInfo.systemUptime
+        ramp = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] timer in
+            guard let self, self.player === player else { timer.invalidate(); return }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            let phase = min(1, elapsed / max(0.1, seconds)) * Double.pi / 2
+            outgoing.volume = Float(cos(phase))
+            player.volume = Float(sin(phase))
+            if elapsed >= seconds { self.finishRamp() }
+        }
+    }
+
+    private func load(_ link: String, startAt: Double, fade: Double) {
+        finishRamp()
+        if fade > 0, preparedLink == link, prepared?.currentItem?.status == .readyToPlay,
+           player?.timeControlStatus == .playing { outgoing = player }
+        tearDown()
+        guard let url = URL(string: link), !link.isEmpty else {
+            emit("error", ["message": "No stream"])
+            return
+        }
+        let ready = preparedLink == link && prepared?.currentItem?.status == .readyToPlay
+        let newPlayer = ready ? prepared! : AVPlayer(playerItem: makeItem(url))
+        prepared = nil
+        preparedLink = nil
+        guard let newItem = newPlayer.currentItem else { return }
         knownDuration = Self.knownDurations[link]
         // Keep a visible amount ahead of the playhead, so the buffered part of the progress bar means something.
         newItem.preferredForwardBufferDuration = 30
+        if let length = knownDuration, length > 0 { newItem.forwardPlaybackEndTime = CMTime(seconds: length, preferredTimescale: 600) }
         ended = false
-        let newPlayer = AVPlayer(playerItem: newItem)
+
         newPlayer.automaticallyWaitsToMinimizeStalling = true
-        newPlayer.volume = player?.volume ?? 1
+        newPlayer.isMuted = muted
         player = newPlayer
         item = newItem
+        if outgoing != nil { beginRamp(fade) }
+        playbackObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] source, _ in
+            DispatchQueue.main.async { [weak self, weak source] in
+                guard let self, let source, source === self.player else { return }
+                if source.timeControlStatus == .playing { self.emit("playing") }
+                if source.timeControlStatus == .waitingToPlayAtSpecifiedRate { self.emit("waiting") }
+            }
+        }
 
         statusObservation = newItem.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-            guard let self else { return }
+            guard let self, self.item === item else { return }
             switch item.status {
             case .readyToPlay:
                 let seconds = CMTimeGetSeconds(item.duration)
@@ -155,11 +236,14 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: newItem, queue: .main
         ) { [weak self] _ in
-            self?.emit("ended")
+            guard let self, self.item === newItem, !self.ended else { return }
+            self.ended = true
+            self.emit("ended")
         }
         ticker = newPlayer.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
-            guard let self, let item = self.item else { return }
+            guard let self, let item = self.item, item === newItem else { return }
             let position = CMTimeGetSeconds(time)
+            guard position.isFinite else { return }
             self.emit("time", [
                 "position": position,
                 "duration": self.duration(from: CMTimeGetSeconds(item.duration)),
@@ -167,7 +251,7 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
             ])
             // These audio streams carry silence past the song, and AVPlayer only calls it finished at the very end
             // of the file. The track really ends where YouTube says it does.
-            if let known = self.knownDuration, !self.ended, position >= known - 0.5 {
+            if let known = self.knownDuration, !self.ended, position >= known - 0.05 {
                 self.ended = true
                 self.player?.pause()
                 self.emit("ended")
@@ -185,17 +269,17 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
         try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)
         player?.play()
-        emit("playing")
     }
 
     private func seek(_ to: Double) {
         guard let player else { return }
+        ended = false
         player.seek(
             to: CMTime(seconds: max(0, to), preferredTimescale: 600),
             toleranceBefore: .zero,
             toleranceAfter: .zero
         ) { [weak self] finished in
-            guard finished else { return }
+            guard finished, self?.player === player else { return }
             // AVPlayer reports the old position until the seek lands; the web side waits for this.
             self?.emit("seeked", ["position": to])
         }
@@ -209,16 +293,18 @@ final class MusikeAudio: NSObject, WKScriptMessageHandler {
     private func tearDown() {
         if let ticker { player?.removeTimeObserver(ticker) }
         ticker = nil
+        playbackObservation = nil
+        interruptedWhilePlaying = false
         statusObservation = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
-        player?.pause()
+        if player !== outgoing { player?.pause() }
         player = nil
         item = nil
     }
 
     private func emit(_ event: String, _ payload: [String: Any] = [:]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+        guard JSONSerialization.isValidJSONObject(payload), let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8)
         else { return }
         let js = "window.__musikeAudioEvent && window.__musikeAudioEvent('\(event)', \(json))"
