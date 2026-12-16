@@ -201,6 +201,11 @@ function ChartBrowser({source,section,label}:{source:string;section:string;label
     document.addEventListener("visibilitychange",refresh);window.addEventListener("online",refresh);
     return ()=>{alive=false;window.clearInterval(interval);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("online",refresh)};
   },[source,retry,playlist]);
+  useEffect(()=>{
+    token.current++;
+    setBusy("");
+    setGenre("");
+  },[detail]);
   const genres=Array.from(new Set(["Top Songs","Top Albums"].flatMap(k=>(shelves[k]??[]).flatMap(t=>(t as ChartItem).genres?.map(g=>g.name)??[])))).filter(g=>g!=="Music").sort();
   async function select(t:ShelfItem,k:string,menu?:{x:number;y:number}){
     if(["City Charts","Daily Top 100","Top Playlists"].includes(k)){
@@ -231,7 +236,7 @@ function ChartBrowser({source,section,label}:{source:string;section:string;label
       }
     }catch{/* Open search when the streaming provider has no exact match. */}
     finally{if(seq===token.current)setBusy("")}
-    if(seq===token.current)navigate(paths.search+"?q="+encodeURIComponent(query)+(k==="Top Albums"?"&type=albums":""));
+    if(seq===token.current)navigate(paths.search+"?q="+encodeURIComponent(query)+(k==="Top Albums"?"&type=albums":k==="Top Videos"?"&type=videos":""));
   }
   const title=playlist?label:detail||"Charts";
   return <div className="zc">
@@ -245,6 +250,10 @@ function ChartBrowser({source,section,label}:{source:string;section:string;label
     {!detail && <h1>Charts</h1>}
     {error && <div className="flex items-center justify-between gap-3 py-4 text-sm text-fg-2">Some charts could not refresh.<button type="button" onClick={()=>reload(n=>n+1)} className="font-semibold text-accent-text">Retry</button></div>}
     {loading && !Object.keys(shelves).length && <div aria-label="Loading charts" className="grid gap-4 py-4">{[1,2,3].map(n=><span key={n} className="skeleton h-12 rounded-lg"/>)}<span className="skeleton mt-6 h-44 rounded-xl"/></div>}
+    {detail && !loading && !error && !shelves[detail]?.length && <div className="py-8 text-center text-fg-2">
+      <p>This chart is unavailable right now.</p>
+      <button className="min-h-11 font-semibold text-accent-text" onClick={()=>reload(n=>n+1)}>Try again</button>
+    </div>}
     {(detail?[detail]:sections).map(k=>{
       const song=k==="Top Songs"||k==="Tracks";
       const numbered=k==="Top Playlists"||k==="Top Albums"||k==="Top Videos";

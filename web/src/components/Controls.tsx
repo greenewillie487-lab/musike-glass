@@ -261,7 +261,6 @@ export function QuickActions({ className }: { className?: string }) {
       >
         <InfinityIcon size={20} />
       </button>
-      <AirplayButton className={cn("flex-1", glassPill)} />
     </div>
   );
 }

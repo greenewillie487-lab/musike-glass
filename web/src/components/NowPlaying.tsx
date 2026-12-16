@@ -405,7 +405,7 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
                 <span aria-hidden="true" className="h-1 w-9 rounded-full bg-fg-3/60" />
                 <span className="text-[10px] font-semibold tracking-[0.16em] text-fg-2">{heading}</span>
               </div>
-              <IconButton
+              {view === "player" ? <span aria-hidden="true" className="size-8" /> : <IconButton
                 label={view === "queue" ? t.nowPlaying.backToPlayer : t.nowPlaying.showQueue}
                 active={view === "queue"}
                 size="sm"
@@ -413,7 +413,7 @@ export function NowPlayingSheet({ open, onClose }: { open: boolean; onClose: () 
                 className={cn(glassCircle, "-mr-1")}
               >
                 <QueueIcon size={19} />
-              </IconButton>
+              </IconButton>}
             </div>
 
             </div></div>
