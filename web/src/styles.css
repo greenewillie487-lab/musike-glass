@@ -320,3 +320,18 @@
  .z-deck>div:first-child{width:min(42vw,70dvh)}
  .z-deck>div:nth-child(2){width:43vw;max-width:510px}
 }
+
+
+/* Keep native text editing in fields while reserving long presses for app gestures. */
+html, body, body * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+body :is(input, textarea, [contenteditable]:not([contenteditable="false"])),
+body [contenteditable]:not([contenteditable="false"]) * {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+body img, body a { -webkit-user-drag: none; }
