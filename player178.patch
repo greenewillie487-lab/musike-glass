@@ -1,0 +1,389 @@
+diff --git a/web/package.json b/web/package.json
+index b6872c3..b27d369 100644
+--- a/web/package.json
++++ b/web/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "@musike/web",
+   "private": true,
+-  "version": "1.5.1",
++  "version": "1.7.8",
+   "type": "module",
+   "scripts": {
+     "test:lyrics": "node --experimental-strip-types --test tests/lyrics.test.ts",
+diff --git a/web/src/i18n/en.ts b/web/src/i18n/en.ts
+index 445316c..c6978ae 100644
+--- a/web/src/i18n/en.ts
++++ b/web/src/i18n/en.ts
+@@ -178,6 +178,7 @@ export const en = {
+     status: {
+       findingClip: "Looking for the music video",
+       preparingHd: "Preparing HD video",
++      bufferingAudio: "Buffering audio",
+       loadingVideo: "Loading video",
+       fetchingRadio: "Finding radio",
+     },
+@@ -190,7 +191,7 @@ export const en = {
+     aTrack: "this track",
+     browserCantPlay: "The browser couldn't play this format.",
+     serverDown: "Can't reach the Zidon server. Is it running?",
+-    streamFailed: "YouTube stopped serving this track. Try it again in a moment.",
++    streamFailed: "Audio could not start. Check your connection and try again.",
+     offline: "You're offline. Connect to the internet to play music.",
+     httpError: (status: number) => `Error ${status}`,
+   },
+diff --git a/web/src/i18n/pt.ts b/web/src/i18n/pt.ts
+index 3b4420c..3566fa5 100644
+--- a/web/src/i18n/pt.ts
++++ b/web/src/i18n/pt.ts
+@@ -172,6 +172,7 @@ export const pt: Messages = {
+     status: {
+       findingClip: "Procurando o clipe",
+       preparingHd: "Preparando vídeo HD",
++      bufferingAudio: "Preparando áudio",
+       loadingVideo: "Carregando vídeo",
+       fetchingRadio: "Buscando rádio",
+     },
+@@ -184,7 +185,7 @@ export const pt: Messages = {
+     aTrack: "esta faixa",
+     browserCantPlay: "O navegador não conseguiu reproduzir este formato.",
+     serverDown: "Servidor do Zidon inacessível. Ele está rodando?",
+-    streamFailed: "O YouTube parou de entregar esta faixa. Tente de novo daqui a pouco.",
++    streamFailed: "Falha ao iniciar o áudio. Verifique sua conexão e tente de novo.",
+     offline: "Você está sem internet. Conecte-se para ouvir música.",
+     httpError: (status) => `Erro ${status}`,
+   },
+diff --git a/web/src/lib/api.ts b/web/src/lib/api.ts
+index 5531a79..e8e84d9 100644
+--- a/web/src/lib/api.ts
++++ b/web/src/lib/api.ts
+@@ -82,7 +82,7 @@ export const api: MusikeApi = {
+ };
+ 
+ /** What a media element plays for a track: here, the server's stream proxy. The Android backend resolves it on the phone. */
+-export const streamSource = (id: string, kind: "audio" | "video", quality: "sd" | "hd"): string | Promise<string> =>
++export const streamSource = (id: string, kind: "audio" | "video", quality: "sd" | "hd", _failed?: string): string | Promise<string> =>
+   kind === "audio" ? `/api/stream/${id}/audio` : `/api/stream/${id}/video?q=${quality}`;
+ 
+ /** Saves a text file the way this platform does it: a browser download (the desktop app shows "Save as"). */
+diff --git a/web/src/native/api.ts b/web/src/native/api.ts
+index 9acc929..6843b7b 100644
+--- a/web/src/native/api.ts
++++ b/web/src/native/api.ts
+@@ -1,4 +1,5 @@
+ import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
++import { bufferTrack } from "./bufferTrack";
+ import { Share } from "@capacitor/share";
+ import {
+   album as albumPage,
+@@ -21,7 +22,7 @@ import { ApiError, type MusikeApi, type SystemInfo } from "../lib/apiTypes";
+ import "./android";
+ import { media } from "./media";
+ import { nativeStorage } from "./storage";
+-import { forgetUrl, resolveAudio } from "./streams";
++import { forgetUrl, recoverAudio, resolveAudio } from "./streams";
+ 
+ // The Android backend: the Musike server's own code (search, genres, artists, albums, library), running on the
+ // phone instead of behind HTTP. The build swaps lib/api.ts for this module (see vite.config.ts).
+@@ -117,7 +118,19 @@ export const api: MusikeApi = {
+ };
+ 
+ /** On the phone, the media element plays YouTube's stream directly: resolved here, no proxy needed. */
+-export async function streamSource(id:string):Promise<string>{
++export async function streamSource(id:string, _kind?:string, _quality?:string, failed?:string):Promise<string>{
++  if (failed) {
++    if (navigator.onLine === false) throw new ApiError(503, getT().player.offline);
++    if (failed.startsWith("file:")) return (await resolveAudio(id)).url;
++    forgetUrl(failed);
++    try {
++      return await bufferTrack(failed);
++    } catch (err) {
++      try { return (await recoverAudio(id, failed)).url; }
++      catch { throw new ApiError(503, err instanceof Error && /^Audio request timed out$/.test(err.message)
++        ? err.message : getT().player.streamFailed); }
++    }
++  }
+   if (/^[A-Za-z0-9_-]{11}$/.test(id)) {
+     try {
+       const file=await Filesystem.stat({directory:Directory.Data,path:"ZidonOffline/"+id+".m4a"});
+diff --git a/web/src/native/bufferTrack.ts b/web/src/native/bufferTrack.ts
+new file mode 100644
+index 0000000..aeaf18a
+--- /dev/null
++++ b/web/src/native/bufferTrack.ts
+@@ -0,0 +1,53 @@
++import { Directory, Filesystem } from "@capacitor/filesystem";
++
++type Bridge = { postMessage(message: unknown): void };
++const bridge = (window as Window & {webkit?:{messageHandlers?:{musikeAudio?:Bridge}}}).webkit?.messageHandlers?.musikeAudio;
++let sequence = 0;
++let last: string | undefined;
++
++// Use the existing iOS URLSession download when AVPlayer cannot read byte ranges.
++// Keep transient files separate from the user's downloads and out of backups.
++export async function bufferTrack(url: string): Promise<string> {
++  const remote = new URL(url);
++  if (!bridge || remote.protocol !== "https:" || !remote.hostname.endsWith(".googlevideo.com")) throw Error("Unsupported stream");
++  const size = Number(remote.searchParams.get("clen"));
++  if (size > 24 * 1024 * 1024) throw Error("Track too large to buffer");
++  const mine = ++sequence;
++  const id = Array.from(crypto.getRandomValues(new Uint8Array(11)), b =>
++    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[b & 63]).join("");
++  const from = "ZidonOffline/" + id + ".m4a";
++  const to = "zidon-play-" + id + ".m4a";
++  const directory = Directory.Data;
++  const toDirectory = Directory.Cache;
++  const remove = (path: string, dir: Directory) => Filesystem.deleteFile({directory:dir,path}).catch(() => {});
++  await new Promise<void>((resolve,reject) => {
++    function cleanup() {
++      window.clearTimeout(timer);
++      window.removeEventListener("zidon-offline", done);
++    }
++    function done(event: Event) {
++      const detail = (event as CustomEvent<{id:string;ok:boolean}>).detail;
++      if (detail?.id !== id) return;
++      cleanup();
++      if (detail.ok) resolve();
++      else reject(Error("Full audio request failed"));
++    }
++    const timer = window.setTimeout(() => { cleanup(); void remove(from,directory); reject(Error("Audio request timed out")); }, 175000);
++    window.addEventListener("zidon-offline",done);
++    try { bridge!.postMessage({cmd:"offline",id,url}); }
++    catch (err) { cleanup(); reject(err); }
++  });
++  try {
++    const stat = await Filesystem.stat({directory,path:from});
++    if (mine !== sequence || stat.size <= 1024 || (size && stat.size !== size)) throw Error("Incomplete audio");
++    await Filesystem.rename({from,to,directory,toDirectory});
++    const file = await Filesystem.stat({directory:toDirectory,path:to});
++    if (mine !== sequence || file.size !== stat.size || !file.uri.startsWith("file:")) throw Error("Temporary audio unavailable");
++    if (last) void remove(last,toDirectory);
++    last=to;
++    return file.uri;
++  } catch(err) {
++    await Promise.all([remove(from,directory), remove(to,toDirectory)]);
++    throw err;
++  }
++}
+diff --git a/web/src/native/streams.ts b/web/src/native/streams.ts
+index e7a5485..9eed256 100644
+--- a/web/src/native/streams.ts
++++ b/web/src/native/streams.ts
+@@ -1,7 +1,7 @@
+ import { Capacitor } from "@capacitor/core";
+ import { DEFAULT_CLIENTS, directAudio, fetchRemoteClients, validClients, type DirectAudio } from "../../../server/src/directAudio";
+ import { msg, tr } from "../../../server/src/i18n";
+-import { getLang } from "../i18n";
++import { getLang, getT } from "../i18n";
+ import { ApiError } from "../lib/apiTypes";
+ import { config } from "./shims/config";
+ import { nativeResolverAvailable, resolveNatively } from "./ytplayer";
+@@ -63,6 +63,28 @@ async function resolveOnIos(id: string): Promise<DirectAudio | null> {
+   }
+ }
+ 
++// A valid lookup does not guarantee AVPlayer can read the selected stream.
++export async function recoverAudio(id: string, failed: string): Promise<DirectAudio> {
++  forgetUrl(failed);
++  const usable = (r: DirectAudio) => r.url !== failed && r.url.startsWith("https://") &&
++    r.expiresAt > Date.now() + 60_000 && (!ios || r.mime.startsWith("audio/mp4"));
++  const candidate = cache.get(id);
++  if (candidate && usable(candidate)) return candidate;
++  try {
++    const result = await directAudio(id, clients, getLang());
++    if (usable(result)) {
++      cache.set(id, result);
++      return result;
++    }
++  } catch { /* A fresh native lookup may still work. */ }
++  const fresh = await resolveOnIos(id);
++  if (fresh && usable(fresh)) {
++    cache.set(id, fresh);
++    return fresh;
++  }
++  throw new ApiError(503, getT().player.streamFailed);
++}
++
+ async function resolve(id: string): Promise<DirectAudio> {
+   const native = await resolveOnIos(id);
+   if (native) {
+diff --git a/web/src/player/player.ts b/web/src/player/player.ts
+index 2774a45..9ac9dc9 100644
+--- a/web/src/player/player.ts
++++ b/web/src/player/player.ts
+@@ -10,7 +10,7 @@ import { toast } from "../stores/ui";
+ 
+ export type Repeat = "off" | "all" | "one";
+ /** A code translated where it is shown (so switching languages updates it), or a server error already in the right language. */
+-export type StatusNote = "findingClip" | "preparingHd" | "loadingVideo" | "fetchingRadio" | { error: string };
++export type StatusNote = "findingClip" | "preparingHd" | "loadingVideo" | "bufferingAudio" | "fetchingRadio" | { error: string };
+ export type Status = "idle" | "loading" | "playing" | "paused" | "error";
+ type Kind = "audio" | "video";
+ type Quality = "sd" | "hd";
+@@ -165,7 +165,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
+     });
+   }
+ 
+-  function load(index: number, opts: { autoplay?: boolean; startAt?: number; fade?: number; source?: string; clipChecked?: boolean } = {}) {
++  function load(index: number, opts: { autoplay?: boolean; startAt?: number; fade?: number; source?: string; failed?: string; detail?: string; clipChecked?: boolean } = {}) {
+     const s = get();
+     const track = s.queue[index];
+     if (!track) return;
+@@ -209,7 +209,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
+       mediaKind: kind,
+       status: autoplay ? "loading" : "paused",
+       // Video may need a server-side download first (HD, or videos without a combined SD stream).
+-      statusText: kind === "video" ? (s.quality === "hd" ? "preparingHd" : "loadingVideo") : null,
++      statusText: kind === "video" ? (s.quality === "hd" ? "preparingHd" : "loadingVideo") : opts.failed ? "bufferingAudio" : null,
+       videoNote: noteFor(track),
+       position: pendingSeek,
+       duration: track.duration,
+@@ -226,13 +226,13 @@ export const usePlayer = create<PlayerState>((set, get) => {
+       if (autoplay) play(media);
+     };
+     // The server's proxy URL is known right away; on Android the stream is first resolved on the phone.
+-    const source = opts.source ?? streamSource(mediaIdFor(track, kind), kind, s.quality);
++    const source = opts.source ?? streamSource(mediaIdFor(track, kind), kind, s.quality, opts.failed);
+     if (typeof source === "string") start(source);
+     else {
+       const mine = token;
+       source.then(
+         (src) => mine === token && start(src),
+-        (err: ApiError) => mine === token && report(err.message, err.code),
++        (err: ApiError) => mine === token && report(navigator.onLine !== false && opts.detail ? opts.detail : err.message, err.code),
+       );
+     }
+   }
+@@ -321,6 +321,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
+   function report(message: string, code?: ErrorCode) {
+     const mine = token;
+     set({ status: "error", statusText: { error: message } });
++    syncPlaybackState();
+     const track = get().queue[get().index];
+     // Tool problems hit every track: offer the fix instead of skipping through the whole queue.
+     const toolProblem = code === "tool_missing" || code === "maybe_outdated";
+@@ -330,7 +331,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
+       "error",
+       toolProblem ? { label: code === "tool_missing" ? t.common.install : t.common.update, run: openSettings } : undefined,
+     );
+-    if (code !== "tool_missing" && get().index < get().queue.length - 1) {
++    if (!nativeAudio.prime && code !== "tool_missing" && get().index < get().queue.length - 1) {
+       setTimeout(() => mine === token && get().next(), 2500);
+     }
+   }
+@@ -341,17 +342,20 @@ export const usePlayer = create<PlayerState>((set, get) => {
+   function onError(media: HTMLMediaElement) {
+     const mine = token;
+     const url = media.currentSrc || media.src;
+-    if (capabilities.retryOnError && retriedToken !== mine) {
+-      const at = media.currentTime || get().position;
+-      // Invalidate the cached URL before the retry on iOS.
+-      if (nativeAudio.prime) void explainStreamError(url).catch(() => {});
+-      load(get().index, { startAt: at, autoplay: true });
++    if (get().status === "error") return;
++    const native = media === audio && !!nativeAudio.prime;
++    const reason = native ? (media.error?.message ?? "").replace(/(?:https?|file):[^\s]+/gi, "[stream]").slice(0,160) : "";
++    if (capabilities.retryOnError && retriedToken !== mine && navigator.onLine !== false) {
++      const at = pendingSeek || media.currentTime || get().position;
++      load(get().index, { startAt: at, autoplay: get().status !== "paused", failed: native ? url : undefined, detail: /^unknown error[.]?$/i.test(reason) ? undefined : reason });
+       retriedToken = token;
+       return;
+     }
+     set({ status: "error" });
+     explainStreamError(url).then(({ message, code }) => {
+-      if (mine === token) report(message, code);
++      if (mine === token) report(navigator.onLine !== false && reason ? reason : message, code);
++    }).catch(() => {
++      if (mine === token) report(reason || getT().player.streamFailed);
+     });
+   }
+ 
+diff --git a/zidon-check.cjs b/zidon-check.cjs
+index 425fc16..c29898d 100644
+--- a/zidon-check.cjs
++++ b/zidon-check.cjs
+@@ -44,14 +44,42 @@ env.api.library=async()=>({history:[album[0]],favorites:[album[2]]});
+ remote('favorites');await tick();assert.equal(restored.queue[0].id,'three');
+ console.log('PASS remote toggle after interruption, saved position, resume and favorites');
+ 
++const streamCode=read('native/streams');
++const cache=new Map();
++const link=url=>({url,mime:'audio/mp4',expiresAt:Date.now()+3600000});
++let alternate=link('https://sample.invalid/alternate'),primary=link('https://sample.invalid/original');
++cache.set('one',primary);
++const recover=new Function('cache','directAudio','clients','getLang','resolveOnIos','ios','ApiError','getT',streamCode.slice(streamCode.indexOf('async function recoverAudio'),streamCode.indexOf('async function resolve(id'))+streamCode.slice(streamCode.indexOf('function forgetUrl'))+'\nreturn recoverAudio')(cache,async()=>alternate,[],()=> 'en',async()=>primary,true,Error,()=>({player:{streamFailed:'failed'}}));
++assert.equal((await recover('one',primary.url)).url,alternate.url);
++alternate=primary;
++cache.clear();
++await assert.rejects(recover('one',primary.url));
++let tries=[],complete;
++env.getT=()=>({player:{cantPlay:(name,why)=>why,startingRadio:()=>'',streamFailed:'failed'}});
++env.explainStreamError=async()=>({message:'failed'});
++env.streamSource=(id,kind,quality,failed)=>{
++  tries.push(failed);
++  if(failed)return new Promise(resolve=>complete=resolve);
++  return Promise.resolve('https://sample.invalid/'+id);
++};
++const p=restart(),emit=globalThis.__musikeAudioEvent;
++p.playList(album);await tick();emit('ready',{duration:180});emit('playing');emit('time',{position:52});
++emit('error',{message:'Cannot open stream'});assert.equal(tries.at(-1),'https://sample.invalid/one');
++complete('https://sample.invalid/new');await tick();emit('ready',{duration:180});
++assert.equal(calls.at(-1).to,52);
++emit('error',{message:'Connection lost'});await tick();
++assert.equal(p.status,'error');assert.equal(p.statusText.error,'Connection lost');assert.equal(p.index,0);assert.equal(tries.length,2);
++p.toggle();await tick();emit('error',{message:'Connection lost'});p.next();await tick();complete('https://sample.invalid/late');await tick();
++assert.equal(p.index,1);assert(!calls.some(c=>c.url==='https://sample.invalid/late'));
++console.log('PASS alternate stream, repeated URL rejection, retry limit, position and cancellation');
+ let lookups=0;
+ env.capabilities.video=true;
+ env.api.videoFor=async()=>{ if(++lookups===1)throw Error('offline');return null };
+-restored.playList([track('clip')]);await tick();event('playing');
+-restored.setPreferVideo(true);await tick();
++p.playList([track('clip')]);await tick();emit('playing');
++p.setPreferVideo(true);await tick();
+ assert.equal(lookups,1,'failed clip lookup should fall back without retry loop');
+-assert.equal(restored.mediaKind,'audio');
+-assert.equal(restored.status,'loading');
++assert.equal(p.mediaKind,'audio');
++assert.equal(p.status,'loading');
+ // Two concurrent cold reads and a transient disk failure must not disable later writes.
+ const librarySource=stripTypeScriptTypes(fs.readFileSync('server/src/library.ts','utf8').replace(/^import .*$/gm,'').replace(/^export /gm,''));
+ const lib=new Function(librarySource+'\nreturn {useLibraryStorage,addFavorite,pushHistory,getLibrary}')();
+@@ -102,6 +130,37 @@ assert.equal(networkCalls,0);
+ stat.stat=async()=>({size:0,uri:'file:///song.m4a'});
+ assert.equal(await source('12345678901'),'https://test.invalid/song');
+ assert.equal(networkCalls,1);
++
++{
++  const moved=[],removed=[];
++  const mock={
++    stat:async({path})=>({size:4096,uri:'file:///Cache/'+path}),
++    rename:async opt=>moved.push(opt),
++    deleteFile:async opt=>removed.push(opt.path)
++  };
++  const buffer=new Function('Filesystem','Directory',read('native/bufferTrack')+'\nreturn bufferTrack')(mock,{Data:'data',Cache:'cache'});
++  const completeBuffer=(ok)=>window.dispatchEvent(new CustomEvent('zidon-offline',{detail:{id:calls.at(-1).id,ok}}));
++  const url='https://test.googlevideo.com/audio?clen=4096';
++  const ready=buffer(url);
++  assert.match(calls.at(-1).id,/^[a-zA-Z0-9_-]{11}$/);
++  assert.equal(calls.at(-1).cmd,'offline');
++  completeBuffer(true);
++  assert.match(await ready,/^file:\/\/\/Cache\/zidon-play-/);
++  assert.equal(moved[0].toDirectory,'cache');
++  const partial=buffer(url+'0');completeBuffer(true);
++  await assert.rejects(partial,/Incomplete audio/);
++  assert.equal(moved.length,1);
++  const failure=buffer(url);completeBuffer(false);
++  await assert.rejects(failure,/request failed/);
++  await assert.rejects(buffer('https://example.com/audio'));
++  const stale=buffer(url),old=calls.at(-1).id;
++  const latest=buffer(url);completeBuffer(true);
++  await latest;
++  window.dispatchEvent(new CustomEvent('zidon-offline',{detail:{id:old,ok:true}}));
++  await assert.rejects(stale);
++  assert.ok(removed.includes(moved[0].to));
++  console.log('PASS iOS full audio transfer, partial rejection, isolation and cache cleanup');
++}
+ console.log('PASS six chart sections and offline file selection');
+ console.log('PASS concurrent library loading, write recovery, backup validation');
+ console.log('PASS metadata, shuffle restore, clip fallback');
